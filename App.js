@@ -60,6 +60,8 @@ function b64(s) {
 }
 const yearOf = (x) => String(x.year || (x.releaseDate || x.releasedate || '').slice(0, 4) || ((x.name || '').match(/\((\d{4})\)/) || [])[1] || '');
 const norm = (s = '') => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
+// هل الاسم بيقول إنه متوفر بالعربي؟
+const arLabel = (n = '') => (/AR[- _]?SUB|مترجم/i.test(n) ? 'مترجم عربي' : /(^|[^A-Z])(AR|ARAB|ARABIC)([^A-Z]|$)|عربي|مدبلج|دبلج/i.test(n) ? 'عربي' : '');
 const resLabel = (h) => (!h ? '' : h >= 2000 ? '4K' : h >= 1000 ? '1080p' : h >= 700 ? '720p' : h >= 560 ? '576p' : h + 'p');
 function fpsOf(r) { if (!r) return ''; const [a, b] = String(r).split('/').map(Number); const f = b ? a / b : a; return f ? `${Math.round(f * 100) / 100}fps` : ''; }
 function expiryText(ui) {
@@ -420,6 +422,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [quick, setQuick] = useState(null);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [myRates, setMyRates] = usePersist('myrate_' + pk, {});
+  const [myTop, setMyTop] = usePersist('mytop_' + pk, []);
   global.__tmdbKey = tmdbKey; global.__kids = !!profile.kids; global.__quick = setQuick;
   const setMyRate = (k, v) => setMyRates((m) => ({ ...m, [k]: { ...v, at: Date.now() } }));
   const startTab = useRef(false);
@@ -571,8 +574,9 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity><TouchableOpacity style={{ marginTop: 14 }} onPress={onSwitch}><Text style={{ color: C.dim }}>تبديل الملف</Text></TouchableOpacity></Center>;
   if (!d) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
+  const actorEl = actor ? <ActorModal {...{ d, tmdbKey }} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => { setDetail(null); later(() => setDetail(x)); }); }} /> : null;
   const playerEl = player ? <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} /> : null;
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, myTop, setMyTop };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
@@ -585,8 +589,8 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       {tab === 'list' && <MyList {...common} />}
       <TabBar tab={tab} setTab={setTab} />
       {/* المشغّل لازم يفتح جوّا صفحة التفاصيل إذا كانت مفتوحة، لأن iOS ما بيعرض نافذتين فوق بعض */}
-      {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} overlay={playerEl} />}
-      {actor && <ActorModal {...common} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => setDetail(x)); }} />}
+      {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} overlay={<>{actorEl}{playerEl}</>} />}
+      {!detail && actorEl}
       {!detail && playerEl}
       {quick && <QuickView {...common} x={quick} onClose={() => setQuick(null)} onOpen={(x) => { setQuick(null); later(() => setDetail(x)); }} />}
       {speedOpen && <SpeedModal acc={acc} d={d} onClose={() => setSpeedOpen(false)} />}
@@ -1070,7 +1074,15 @@ const matchLocal = (d, list) => {
 };
 
 function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdbKey, onSearch, stats }) {
-  const hero = d.movieRecent.slice(0, 10);
+  const hero = useMemo(() => {
+    const mv = [...d.movies].sort((a, b) => (+b.added || 0) - (+a.added || 0));
+    const sr = [...d.series].sort((a, b) => (+b.last_modified || 0) - (+a.last_modified || 0));
+    const arM = mv.filter((x) => arLabel(x.name)).slice(0, 6);
+    const arS = sr.filter((x) => arLabel(x.name)).slice(0, 6);
+    const m = arM.length ? arM : mv.slice(0, 6); const s2 = arS.length ? arS : sr.slice(0, 6);
+    const out = []; for (let k = 0; k < 6; k++) { if (m[k]) out.push(m[k]); if (s2[k]) out.push(s2[k]); }
+    return out;
+  }, [d]);
   const [trending, setTrending] = useState([]);
   const [because, setBecause] = useState(null);
   const [mood, setMood] = useState(null);
@@ -1124,22 +1136,25 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
       <View>
         <FlatList
           ref={ref} data={hero} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-          keyExtractor={(x) => String(x.stream_id)}
+          keyExtractor={(x) => (x.series_id ? 's' + x.series_id : 'm' + x.stream_id)}
           getItemLayout={(_, i) => ({ length: W, offset: W * i, index: i })}
           onMomentumScrollEnd={(e) => setIdx(Math.round(e.nativeEvent.contentOffset.x / W))}
           renderItem={({ item, index }) => (
             <View style={{ width: W, height: W * 1.35 }}>
-              <Image source={{ uri: item.stream_icon }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+              <Image source={{ uri: item.series_id ? item.cover : item.stream_icon }} style={StyleSheet.absoluteFill} resizeMode="cover" />
               <LinearGradient colors={['rgba(10,12,17,0.5)', 'transparent', 'rgba(10,12,17,0.85)', C.bg]} locations={[0, 0.3, 0.75, 1]} style={StyleSheet.absoluteFill} />
               <View style={{ position: 'absolute', bottom: 40, width: '100%', alignItems: 'center', paddingHorizontal: 20 }}>
-                <View style={st.pill}><Text style={{ color: '#fff', fontWeight: '800', letterSpacing: 2, fontSize: 12 }}>جديد #{index + 1}</Text></View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={st.pill}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>{item.series_id ? '📺 مسلسل جديد' : '🎬 فيلم جديد'}</Text></View>
+                  {!!arLabel(item.name) && <View style={[st.pill, { backgroundColor: C.red }]}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>🌙 {arLabel(item.name)}</Text></View>}
+                </View>
                 <Text style={[st.h1, { fontSize: 32, textAlign: 'center', marginVertical: 8 }]} numberOfLines={2}>{item.clean}</Text>
                 <Text style={{ color: '#ddd', marginBottom: 14 }}>{[yearOf(item), item.rating ? `★ ${(+item.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ')}</Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
-                  <TouchableOpacity style={st.btnRed} onPress={() => openDetail({ type: 'movie', item, autoplay: true })}>
+                  <TouchableOpacity style={st.btnRed} onPress={() => openDetail({ type: item.series_id ? 'series' : 'movie', item, autoplay: !item.series_id })}>
                     <Ionicons name="play" size={18} color="#fff" /><Text style={st.btnTxt}> تشغيل</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={st.btnDark} onPress={() => openDetail({ type: 'movie', item })}>
+                  <TouchableOpacity style={st.btnDark} onPress={() => openDetail({ type: item.series_id ? 'series' : 'movie', item })}>
                     <Ionicons name="information-circle-outline" size={18} color="#fff" /><Text style={st.btnTxt}> التفاصيل</Text>
                   </TouchableOpacity>
                 </View>
@@ -1247,6 +1262,7 @@ function Poster({ item, type, onPress, w = 130, badge }) {
       <View>
         <Image source={{ uri: imgOf(type, item) }} style={{ width: w, height: w * 1.48, borderRadius: 12, backgroundColor: C.card }} />
         {r > 0 && <View style={st.rating}><Text style={{ color: C.gold, fontWeight: '800', fontSize: 12 }}>★ {r.toFixed(1)}</Text></View>}
+        {!!arLabel(item.name) && <View style={{ position: 'absolute', bottom: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 }}><Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>🌙 {arLabel(item.name)}</Text></View>}
         {!!age && <View style={{ position: 'absolute', bottom: 6, right: 6, backgroundColor: isAdult(age) ? '#b71c1c' : 'rgba(0,0,0,0.75)', borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 }}><Text style={{ color: '#fff', fontSize: 10, fontWeight: '900' }}>{age}</Text></View>}
         {badge}
       </View>
@@ -1427,10 +1443,10 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
       .catch(() => setEpg([]));
   };
   useEffect(() => { if (initial) { const ch = d.live.find((x) => x.stream_id === initial.stream_id); if (ch) select(ch); } }, []);
-  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً', sports: '⚽ المباريات الآن' };
+  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً', sports: '⚽ مباريات اليوم' };
   const catLabel = special[cat] || (() => { const c = d.liveCats.find((x) => x.category_id === cat); return c ? `${flag(c.code)} ${c.clean}`.trim() : ''; })();
   const catRows = [
-    { id: 'sports', label: '⚽ المباريات الآن', n: '' },
+    { id: 'sports', label: '⚽ مباريات اليوم', n: '' },
     { id: 'fav', label: special.fav, n: Object.keys(fav.live || {}).length },
     { id: 'recent', label: special.recent, n: recent.length },
     { id: 'all', label: special.all, n: d.live.length },
@@ -1571,6 +1587,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
   const [filt, setFilt] = useState(NOFILTER);
   const [filtOpen, setFiltOpen] = useState(false);
   const [awards, setAwards] = useState([]);
+  const [awAnime, setAwAnime] = useState('all');
   useEffect(() => {
     if (!tmdbKey) return;
     const kind = type === 'movie' ? 'movie' : 'tv';
@@ -1583,11 +1600,12 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
     let base;
     if (q) { const s = q.toLowerCase(); base = items.filter((x) => x.name.toLowerCase().includes(s)).slice(0, 200); }
     else if (cat === 'fav') base = favs;
+    else if (String(cat).startsWith('aw')) { const a2 = awards[+String(cat).slice(2)]; base = a2 ? a2.items.map((z) => z.item) : []; if (awAnime !== 'all') base = base.filter((z) => (awAnime === 'anime') === (z.region === 'anime')); }
     else if (cat) base = by[cat] || [];
     else if (filterActive(filt)) base = items;
     else return null;
     return filterActive(filt) ? applyFilter(base, filt).slice(0, 600) : base;
-  }, [q, cat, items, fav, filt]);
+  }, [q, cat, items, fav, filt, awards, awAnime]);
 
   const rows = useMemo(() => [
     ...(favs.length ? [{ id: 'fav', title: 'قائمتي', items: favs }] : []),
@@ -1596,7 +1614,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
     ...cats.map((c) => ({ id: c.category_id, title: `${flag(c.code)} ${c.clean}`.trim(), items: by[c.category_id] || [] })).filter((r) => r.items.length),
   ], [cats, by, fav, awards]);
 
-  const catName = (cat === 'fav' ? 'قائمتي' : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات') + (filterActive(filt) ? ` · ${grid ? grid.length : 0} نتيجة` : '');
+  const catName = (cat === 'fav' ? 'قائمتي' : String(cat).startsWith('aw') ? ((awards[+String(cat).slice(2)] || {}).title || '') : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات') + (filterActive(filt) ? ` · ${grid ? grid.length : 0} نتيجة` : '');
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
@@ -1616,6 +1634,11 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
         {cat ? <TouchableOpacity onPress={() => setCat(null)}><Text style={{ color: C.dim }}>رجوع</Text></TouchableOpacity> : <Text style={{ color: C.dim }}>{cats.length} فئة</Text>}
       </TouchableOpacity>
 
+      {String(cat).startsWith('aw') && (
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, marginBottom: 4 }}>
+          {[['all', 'الكل'], ['anime', '🍥 انمي بس'], ['noanime', 'بدون انمي']].map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, awAnime === k && st.chipOn]} onPress={() => setAwAnime(k)}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>)}
+        </View>
+      )}
       {grid ? (
         <FlatList key="grid" data={grid} numColumns={3} keyExtractor={(x) => idOf(type, x)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
           contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 8 }} initialNumToRender={12}
@@ -1623,7 +1646,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
           renderItem={({ item }) => <Poster item={item} type={type} w={colW} onPress={() => openDetail({ type, item })} />} />
       ) : (
         <FlatList key="rows" data={rows} keyExtractor={(r) => String(r.id)} initialNumToRender={3} windowSize={5} contentContainerStyle={{ paddingBottom: 120 }}
-          renderItem={({ item: r }) => <PosterRow title={r.title} items={r.items} type={type} onOpen={openDetail} onAll={r.noAll ? null : () => setCat(r.id === 'recent' ? null : r.id)} />} />
+          renderItem={({ item: r }) => <PosterRow title={r.title} items={r.items} type={type} onOpen={openDetail} onAll={() => setCat(r.id === 'recent' ? null : r.id)} />} />
       )}
 
       {filtOpen && <FilterModal value={filt} onChange={setFilt} onClose={() => setFiltOpen(false)} />}
@@ -1654,7 +1677,35 @@ function Chips({ value, onChange, options }) {
   );
 }
 
-function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates }) {
+function NavPick({ label, value, options, onChange }) {
+  const [open, setOpen] = useState(false);
+  const cur = options.find((o) => o[0] === value) || options[0];
+  const active = value !== options[0][0];
+  return (
+    <>
+      <TouchableOpacity style={[st.navBtn, active && { borderColor: C.red, backgroundColor: 'rgba(229,57,53,0.15)' }]} onPress={() => setOpen(true)}>
+        <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{active ? cur[1] : label}</Text>
+        <Ionicons name="chevron-down" size={14} color="#fff" style={{ marginLeft: 4 }} />
+      </TouchableOpacity>
+      <Modal supportedOrientations={ORIENT} visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <TouchableOpacity activeOpacity={1} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' }} onPress={() => setOpen(false)}>
+          <View style={st.sheet}>
+            <Text style={[st.h2, { marginBottom: 8 }]}>{label}</Text>
+            {options.map(([k, l]) => (
+              <TouchableOpacity key={k} style={st.sheetRow} onPress={() => { onChange(k); setOpen(false); }}>
+                <Ionicons name={value === k ? 'radio-button-on' : 'radio-button-off'} size={20} color={C.red} />
+                <Text style={st.sheetTxt}>{l}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </TouchableOpacity>
+      </Modal>
+    </>
+  );
+}
+
+function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop, setMyTop }) {
+  const [mode, setMode] = useState('list');
   const [type, setType] = useState('all');
   const [region, setRegion] = useState('all');
   const [status, setStatusF] = useState('all');
@@ -1664,40 +1715,74 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates }) {
     ...Object.entries(fav.series || {}).map(([id, v]) => ({ id, type: 'series', ...v })),
   ].filter((x) => x.item), [fav]);
   const list = useMemo(() => {
-    let l = all.filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region) && (status === 'all' || (x.status || 'later') === status));
+    const l = all.filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region) && (status === 'all' || (x.status || 'later') === status));
     const by = {
       added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
       name: (a, b) => (a.item.clean || '').localeCompare(b.item.clean || ''),
       rating: (a, b) => (parseFloat(b.item.rating) || 0) - (parseFloat(a.item.rating) || 0),
-      year: (a, b) => (+yearOf(b.item) || 0) - (+yearOf(a.item) || 0),
       mine: (a, b) => ((((myRates || {})[b.type + b.id]) || {}).stars || 0) - ((((myRates || {})[a.type + a.id]) || {}).stars || 0),
+      year: (a, b) => (+yearOf(b.item) || 0) - (+yearOf(a.item) || 0),
     };
     return [...l].sort(by[sort]);
   }, [all, type, region, status, sort, myRates]);
+  const top = (myTop || []).filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region));
+  const move = (k, dir) => setMyTop((t) => { const a2 = [...t]; const j = k + dir; if (j < 0 || j >= a2.length) return t; [a2[k], a2[j]] = [a2[j], a2[k]]; return a2; });
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
-      <View style={st.header}><Text style={st.h1}>قائمتي</Text><Text style={{ color: C.dim }}>{list.length} عنصر</Text></View>
-      <Chips value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />
-      <Chips value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />
-      <Chips value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />
-      <Chips value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />
-      <FlatList key="mylist" data={list} numColumns={3} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
-        contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 10 }}
-        ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>قائمتك فاضية. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
-        renderItem={({ item: x }) => (
-          <Poster item={x.item} type={x.type} w={colW} onPress={() => openDetail({ type: x.type, item: x.item })}
-            badge={<>
-              {!!(((myRates || {})[x.type + x.id]) || {}).stars && <View style={{ position: 'absolute', bottom: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 6, paddingHorizontal: 5 }}><Text style={{ color: C.gold, fontSize: 11 }}>{'★'.repeat(myRates[x.type + x.id].stars)}</Text></View>}
-              {x.type === 'series' && newEps && newEps.has(x.id) && <View style={{ position: 'absolute', bottom: 6, left: 6, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>حلقة جديدة</Text></View>}
-              <TouchableOpacity style={[st.statusBadge, { backgroundColor: x.status === 'watched' ? C.green : 'rgba(0,0,0,0.75)' }]}
-                onPress={() => setStatus(x.type, x.id, x.item, x.status === 'watched' ? 'later' : 'watched')}
-                onLongPress={() => Alert.alert('إزالة', `إزالة ${x.item.clean} من قائمتي؟`, [{ text: 'إلغاء' }, { text: 'إزالة', style: 'destructive', onPress: () => toggleFav(x.type, x.id, x.item) }])}>
-                <Ionicons name={x.status === 'watched' ? 'checkmark' : 'time-outline'} size={16} color="#fff" />
-              </TouchableOpacity>
-            </>} />
-        )} />
+      <View style={st.header}>
+        <View style={{ flexDirection: 'row', backgroundColor: C.card, borderRadius: 22, padding: 4 }}>
+          {[['list', '🔖 قائمتي'], ['top', '🏆 توبي']].map(([k, l]) => (
+            <TouchableOpacity key={k} onPress={() => setMode(k)} style={{ paddingVertical: 8, paddingHorizontal: 16, borderRadius: 18, backgroundColor: mode === k ? C.red : 'transparent' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
+          ))}
+        </View>
+        <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : top.length} عنصر</Text>
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
+        <NavPick label="النوع" value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />
+        <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />
+        {mode === 'list' && <NavPick label="الحالة" value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />}
+        {mode === 'list' && <NavPick label="الترتيب" value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />}
+      </ScrollView>
+      {mode === 'top' ? (
+        <FlatList data={top} keyExtractor={(x) => x.type + x.id} contentContainerStyle={{ paddingBottom: 120 }}
+          ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>توبك فاضي. افتح أي فيلم أو مسلسل واضغط "🏆 توبي" لتضيفه، وبعدين رتّبه من هون.</Text>}
+          renderItem={({ item: x }) => {
+            const k = (myTop || []).indexOf(x);
+            return (
+              <View style={[st.catRow, { paddingVertical: 10 }]}>
+                <Text style={{ color: k < 3 ? C.gold : '#fff', fontSize: 26, fontWeight: '900', width: 40, textAlign: 'center' }}>{k + 1}</Text>
+                <TouchableOpacity onPress={() => openDetail({ type: x.type, item: x.item })}><Image source={{ uri: imgOf(x.type, x.item) }} style={{ width: 50, height: 74, borderRadius: 8, backgroundColor: C.card2 }} /></TouchableOpacity>
+                <TouchableOpacity style={{ flex: 1, marginHorizontal: 10 }} onPress={() => openDetail({ type: x.type, item: x.item })}>
+                  <Text style={st.h3} numberOfLines={2}>{x.item.clean}</Text>
+                  <Text style={{ color: C.dim, fontSize: 12 }}>{[x.type === 'movie' ? 'فيلم' : 'مسلسل', yearOf(x.item), x.item.rating ? `★ ${(+x.item.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ')}</Text>
+                </TouchableOpacity>
+                <View>
+                  <TouchableOpacity onPress={() => move(k, -1)} style={{ padding: 4 }}><Ionicons name="chevron-up" size={22} color="#fff" /></TouchableOpacity>
+                  <TouchableOpacity onPress={() => move(k, 1)} style={{ padding: 4 }}><Ionicons name="chevron-down" size={22} color="#fff" /></TouchableOpacity>
+                </View>
+                <TouchableOpacity onPress={() => setMyTop((t) => t.filter((z) => z !== x))} style={{ padding: 6 }}><Ionicons name="trash-outline" size={20} color={C.dim} /></TouchableOpacity>
+              </View>
+            );
+          }} />
+      ) : (
+        <FlatList key="mylist" data={list} numColumns={3} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+          contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 4 }}
+          ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>ما في عناصر. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
+          renderItem={({ item: x }) => (
+            <Poster item={x.item} type={x.type} w={colW} onPress={() => openDetail({ type: x.type, item: x.item })}
+              badge={<>
+                {!!(((myRates || {})[x.type + x.id]) || {}).stars && <View style={{ position: 'absolute', top: 40, right: 6, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 6, paddingHorizontal: 5 }}><Text style={{ color: C.gold, fontSize: 11 }}>{'★'.repeat(myRates[x.type + x.id].stars)}</Text></View>}
+                {x.type === 'series' && newEps && newEps.has(x.id) && <View style={{ position: 'absolute', top: 40, left: 6, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>حلقة جديدة</Text></View>}
+                <TouchableOpacity style={[st.statusBadge, { backgroundColor: x.status === 'watched' ? C.green : 'rgba(0,0,0,0.75)' }]}
+                  onPress={() => setStatus(x.type, x.id, x.item, x.status === 'watched' ? 'later' : 'watched')}
+                  onLongPress={() => Alert.alert('إزالة', `إزالة ${x.item.clean} من قائمتي؟`, [{ text: 'إلغاء' }, { text: 'إزالة', style: 'destructive', onPress: () => toggleFav(x.type, x.id, x.item) }])}>
+                  <Ionicons name={x.status === 'watched' ? 'checkmark' : 'time-outline'} size={16} color="#fff" />
+                </TouchableOpacity>
+              </>} />
+          )} />
+      )}
     </SafeAreaView>
   );
 }
@@ -1843,21 +1928,22 @@ function SpeedModal({ acc, d, onClose }) {
   );
 }
 
-// ───────── المباريات الآن ─────────
+// ───────── مباريات اليوم ─────────
 function SportsView({ d, acc, onPick, openPlayer }) {
   const chans = useMemo(() => {
     const cats = new Set(d.liveCats.filter((c) => SPORT.test(c.category_name || '')).map((c) => c.category_id));
-    return d.live.filter((x) => cats.has(x.category_id) || SPORT.test(x.name)).slice(0, 120);
+    return d.live.filter((x) => cats.has(x.category_id) || SPORT.test(x.name)).slice(0, 150);
   }, [d]);
-  const [now, setNow] = useState({});
+  const [epg, setEpg] = useState({});
   const [done, setDone] = useState(0);
+  const [onlyMatches, setOnlyMatches] = useState(true);
   useEffect(() => {
     let alive = true;
     (async () => {
       for (let i = 0; i < chans.length && alive; i += 8) {
-        await Promise.all(chans.slice(i, i + 8).map((c) => api(acc, 'get_short_epg', `&stream_id=${c.stream_id}&limit=2`).then((r) => {
-          const e = ((r && r.epg_listings) || []).map((x) => ({ title: b64(x.title), start: +x.start_timestamp, end: +x.stop_timestamp }));
-          if (alive) setNow((m) => ({ ...m, [c.stream_id]: e }));
+        await Promise.all(chans.slice(i, i + 8).map((c) => api(acc, 'get_short_epg', `&stream_id=${c.stream_id}&limit=40`).then((r) => {
+          const e = ((r && r.epg_listings) || []).map((x) => ({ title: b64(x.title).trim(), start: +x.start_timestamp, end: +x.stop_timestamp }));
+          if (alive) setEpg((m) => ({ ...m, [c.stream_id]: e }));
         }).catch(() => {})));
         if (alive) setDone(Math.min(chans.length, i + 8));
       }
@@ -1865,26 +1951,57 @@ function SportsView({ d, acc, onPick, openPlayer }) {
     return () => { alive = false; };
   }, [chans]);
   const ts = Date.now() / 1000;
-  const rows = [];
-  chans.forEach((c) => (now[c.stream_id] || []).forEach((e) => { if (e.end > ts) rows.push({ c, e, live: e.start <= ts, match: isMatch(e.title) }); }));
-  rows.sort((a, b) => (b.match - a.match) || (b.live - a.live) || a.e.start - b.e.start);
-  const seen = new Set();
-  const list = rows.filter((r) => { const k = r.e.title + r.e.start; if (seen.has(k + r.c.stream_id)) return false; seen.add(k + r.c.stream_id); return true; });
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const d0 = dayStart.getTime() / 1000, d1 = d0 + 86400;
+  // نجمع نفس المباراة اللي بتنعرض على أكثر من قناة
+  const groups = {};
+  chans.forEach((c) => (epg[c.stream_id] || []).forEach((e) => {
+    if (e.start >= d1 || e.end <= d0) return;
+    if (onlyMatches && !isMatch(e.title)) return;
+    const k = e.title.toLowerCase().replace(/\s+/g, ' ') + '|' + Math.round(e.start / 600);
+    (groups[k] = groups[k] || { title: e.title, start: e.start, end: e.end, chans: [] }).chans.push(c);
+  }));
+  const list = Object.values(groups).sort((a, b) => a.start - b.start);
+  const status = (g) => (g.end <= ts ? 'done' : g.start <= ts ? 'live' : 'soon');
+  const liveN = list.filter((g) => status(g) === 'live').length;
   return (
-    <FlatList data={list} keyExtractor={(r) => r.c.stream_id + '_' + r.e.start} contentContainerStyle={{ paddingBottom: 120 }}
-      ListHeaderComponent={<Text style={{ color: C.dim, marginHorizontal: 16, marginBottom: 6 }}>{done < chans.length ? `جاري فحص القنوات الرياضية… ${done}/${chans.length}` : `${chans.length} قناة رياضية`}</Text>}
-      ListEmptyComponent={done >= chans.length ? <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>ما في مباريات بدليل البرامج هلّق</Text> : null}
-      renderItem={({ item: r }) => (
-        <TouchableOpacity style={[st.catRow, { alignItems: 'flex-start' }]} onPress={() => (r.live ? onPick(r.c) : null)} onLongPress={() => openPlayer({ url: liveUrl(acc, r.c.stream_id), title: r.c.clean, kind: 'live' })}>
-          <Logo uri={r.c.stream_icon} name={r.c.clean} size={46} />
-          <View style={{ flex: 1, marginHorizontal: 12 }}>
-            <Text style={[st.h3, { fontSize: 15 }]} numberOfLines={2}>{r.match ? '⚽ ' : ''}{r.e.title}</Text>
-            <Text style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>على قناة: {r.c.clean}</Text>
-            <Text style={{ color: r.live ? C.red : C.dim, fontSize: 12, marginTop: 2, fontWeight: '700' }}>{r.live ? `🔴 مباشر الآن · ${hm(r.e.start)} - ${hm(r.e.end)}` : `يبدأ ${hm(r.e.start)}`}</Text>
-            {r.live && <View style={[st.progBg, { marginTop: 6 }]}><View style={[st.progFg, { width: `${Math.min(100, ((ts - r.e.start) / (r.e.end - r.e.start)) * 100)}%` }]} /></View>}
+    <FlatList data={list} keyExtractor={(g, k) => g.title + g.start + k} contentContainerStyle={{ paddingBottom: 120 }}
+      initialScrollIndex={undefined}
+      ListHeaderComponent={
+        <View style={{ paddingHorizontal: 16, marginBottom: 6 }}>
+          <Text style={{ color: C.dim }}>{done < chans.length ? `جاري فحص دليل القنوات الرياضية… ${done}/${chans.length}` : `${list.length} ${onlyMatches ? 'مباراة' : 'برنامج'} اليوم · ${liveN} مباشر الآن`}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            <TouchableOpacity style={[st.chip, onlyMatches && st.chipOn]} onPress={() => setOnlyMatches(true)}><Text style={{ color: '#fff', fontWeight: '700' }}>⚽ المباريات بس</Text></TouchableOpacity>
+            <TouchableOpacity style={[st.chip, !onlyMatches && st.chipOn]} onPress={() => setOnlyMatches(false)}><Text style={{ color: '#fff', fontWeight: '700' }}>كل البرامج الرياضية</Text></TouchableOpacity>
           </View>
-        </TouchableOpacity>
-      )} />
+        </View>
+      }
+      ListEmptyComponent={done >= chans.length ? <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>ما لقيت مباريات اليوم بدليل البرامج. جرّب "كل البرامج الرياضية".</Text> : <ActivityIndicator color={C.red} style={{ marginTop: 30 }} />}
+      renderItem={({ item: g }) => {
+        const stt = status(g);
+        return (
+          <View style={[st.catRow, { flexDirection: 'column', alignItems: 'stretch', opacity: stt === 'done' ? 0.5 : 1 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ width: 62, alignItems: 'center' }}>
+                <Text style={{ color: stt === 'live' ? C.red : '#fff', fontWeight: '900', fontSize: 16 }}>{hm(g.start)}</Text>
+                <Text style={{ color: stt === 'live' ? C.red : C.dim, fontSize: 11, fontWeight: '700' }}>{stt === 'live' ? '🔴 مباشر' : stt === 'done' ? 'انتهت' : 'قريباً'}</Text>
+              </View>
+              <Text style={[st.h3, { flex: 1, fontSize: 15 }]} numberOfLines={2}>{g.title}</Text>
+            </View>
+            {stt === 'live' && <View style={[st.progBg, { marginTop: 8 }]}><View style={[st.progFg, { width: `${Math.min(100, ((ts - g.start) / (g.end - g.start)) * 100)}%` }]} /></View>}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginTop: 10 }}>
+              {g.chans.map((c) => (
+                <TouchableOpacity key={c.stream_id} disabled={stt !== 'live'} onPress={() => onPick(c)} onLongPress={() => openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' })}
+                  style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: C.card2, borderRadius: 12, padding: 6, paddingRight: 10 }}>
+                  <Logo uri={c.stream_icon} name={c.clean} size={30} />
+                  <Text style={{ color: '#fff', marginLeft: 6, fontSize: 12 }} numberOfLines={1}>{c.clean}</Text>
+                  {stt === 'live' && <Ionicons name="play" size={14} color="#fff" style={{ marginLeft: 6 }} />}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        );
+      }} />
   );
 }
 
@@ -2007,7 +2124,7 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate }) {
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate, myTop, setMyTop }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
@@ -2087,6 +2204,8 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   const entry = (fav[type] || {})[id];
   const episodes = (info && info.episodes && season && info.episodes[season]) || [];
   const tech = techOf(i);
+  const age = useAge(type, item);
+  const inTop = (myTop || []).some((z) => z.type === type && String(z.id) === String(id));
   useEffect(() => { const yt = i.youtube_trailer || (info && info.info && info.info.youtube_trailer); if (yt) setTrailer(String(yt).replace(/.*[?&]v=|.*youtu\.be\//, '')); }, [info]);
 
   const playMovie = () => {
@@ -2127,6 +2246,12 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
             <Text style={{ color: C.dim, marginVertical: 6 }}>
               {[yearOf(i.releasedate ? { ...i, name: '' } : item), i.genre, i.duration, (i.rating || item.rating) ? `★ ${(+(i.rating || item.rating)).toFixed(1)}` : ''].filter(Boolean).join(' · ')}
             </Text>
+            {(!!age || !!arLabel(item.name)) && (
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
+                {!!age && <View style={{ borderWidth: 1, borderColor: isAdult(age) ? '#ef5350' : '#fff', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2 }}><Text style={{ color: isAdult(age) ? '#ef5350' : '#fff', fontWeight: '900', fontSize: 12 }}>{age} {isAdult(age) ? 'للكبار' : age === '+0' ? 'لكل العائلة' : ''}</Text></View>}
+                {!!arLabel(item.name) && <View style={{ backgroundColor: C.red, borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2 }}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>🌙 {arLabel(item.name)}</Text></View>}
+              </View>
+            )}
             {rate && (
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                 <View style={{ backgroundColor: rate.src === 'IMDb' ? C.gold : '#01b4e4', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2 }}>
@@ -2152,6 +2277,9 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                 <Ionicons name={entry && entry.status === 'watched' ? 'eye' : 'eye-outline'} size={18} color="#fff" /><Text style={st.btnTxt}> شاهدته</Text>
               </TouchableOpacity>
             </View>
+            <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, inTop && { backgroundColor: C.gold }]} onPress={() => setMyTop((t) => (inTop ? t.filter((z) => !(z.type === type && String(z.id) === String(id))) : [...t, { type, id, item }]))}>
+              <Text style={[st.btnTxt, inTop && { color: '#000' }]}>🏆 {inTop ? 'بتوبي' : 'ضيف لتوبي'}</Text>
+            </TouchableOpacity>
             {!!trailer && (
               <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => Linking.openURL(`https://www.youtube.com/watch?v=${trailer}`)}>
                 <Ionicons name="logo-youtube" size={18} color="#ff0000" /><Text style={st.btnTxt}> مشاهدة الإعلان</Text>
@@ -2311,6 +2439,7 @@ const makeStyles = () => StyleSheet.create({
   catRow: { marginHorizontal: 16, marginVertical: 4, backgroundColor: C.card, borderRadius: 16, flexDirection: 'row', alignItems: 'center', paddingVertical: 16, paddingHorizontal: 16 },
   sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: { backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
+  navBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderRadius: 18, paddingVertical: 8, paddingHorizontal: 14, borderWidth: 1, borderColor: '#2a2f3c' },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: '#232836' },
   sheetTxt: { color: '#fff', fontSize: 16, flex: 1 },
 });
