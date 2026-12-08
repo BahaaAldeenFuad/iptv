@@ -1,18 +1,20 @@
-// تطبيق IPTV شخصي — Xtream Codes
-// نسخة مستقلة (IPA) مع مشغّل VLC
+// تطبيق IPTV شخصي — Xtream Codes — نسخة مستقلة (IPA) مع مشغّل VLC
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, FlatList, ScrollView, Image, Modal,
   ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert, SafeAreaView,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-// نستورد المشغّل وحده، لأن باقي المكتبة يحمّل أدوات قديمة تسبب إغلاق التطبيق
-import VLCPlayer from 'react-native-vlc-media-player/VLCPlayer';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+// نستورد المشغّل وحده، لأن باقي المكتبة يحمّل أدوات قديمة تسبب إغلاق التطبيق
+import VLCPlayer from 'react-native-vlc-media-player/VLCPlayer';
 
 const { width: W } = Dimensions.get('window');
-const C = { bg: '#0a0c11', card: '#161a23', card2: '#222836', red: '#e53935', txt: '#fff', dim: '#8b93a7', gold: '#f5c518' };
+const C = { bg: '#0a0c11', card: '#161a23', card2: '#222836', red: '#e53935', txt: '#fff', dim: '#8b93a7', gold: '#f5c518', green: '#43a047' };
 
 // ───────── Xtream API ─────────
 const qs = (a) => `username=${encodeURIComponent(a.username)}&password=${encodeURIComponent(a.password)}`;
@@ -22,12 +24,20 @@ const liveUrl = (a, id) => `${a.server}/live/${a.username}/${a.password}/${id}.m
 const vodUrl = (a, id, ext) => `${a.server}/movie/${a.username}/${a.password}/${id}.${ext || 'mp4'}`;
 const epUrl = (a, id, ext) => `${a.server}/series/${a.username}/${a.password}/${id}.${ext || 'mp4'}`;
 
-// ───────── تنظيف الأسماء ─────────
+// ───────── TMDB (للممثلين وأعمالهم) ─────────
+const tmdb = (key, path, q = '') =>
+  fetch(`https://api.themoviedb.org/3${path}?api_key=${key}&language=ar-SA${q}`).then((r) => r.json());
+const tmdbImg = (p, size = 'w185') => (p ? `https://image.tmdb.org/t/p/${size}${p}` : null);
+
+// ───────── تنظيف الأسماء والتصنيف ─────────
 const isSep = (n = '') => /^\s*[#=\-*]{3,}/.test(n);
 const isAr = (n = '') => /(^|[^A-Z])(AR|ARAB|ARABIC)([^A-Z]|$)|عرب/i.test(n);
+const isAnime = (n = '') => /anime|انمي|أنمي|انيمي|كرتون|cartoon/i.test(n);
 function parseName(n = '') {
-  const m = n.match(/^\s*([A-Z]{2,4})\s*[|\-:]\s*/);
-  const code = m ? m[1] : null;
+  // يشيل البادئات مثل "AR |" أو "4K-AR - " أو "DE| "
+  const m = n.match(/^\s*([A-Z0-9][A-Z0-9\-]{1,9})\s*(\||:|\s-\s)\s*/);
+  let code = null;
+  if (m) { const parts = m[1].split('-'); code = parts.reverse().find((p) => /^[A-Z]{2,4}$/.test(p)) || null; }
   const name = (m ? n.slice(m[0].length) : n).replace(/#+/g, '').replace(/\s{2,}/g, ' ').trim();
   return { code, clean: name || n };
 }
@@ -41,7 +51,18 @@ function flag(code) {
 function b64(s) {
   try { return decodeURIComponent(escape(atob(s))); } catch (e) { try { return atob(s); } catch (e2) { return s; } }
 }
-const yearOf = (x) => x.year || (x.releaseDate || x.releasedate || '').slice(0, 4) || (x.name.match(/\((\d{4})\)/) || [])[1] || '';
+const yearOf = (x) => String(x.year || (x.releaseDate || x.releasedate || '').slice(0, 4) || ((x.name || '').match(/\((\d{4})\)/) || [])[1] || '');
+const norm = (s = '') => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
+const resLabel = (h) => (!h ? '' : h >= 2000 ? '4K' : h >= 1000 ? '1080p' : h >= 700 ? '720p' : h >= 560 ? '576p' : h + 'p');
+function fpsOf(r) { if (!r) return ''; const [a, b] = String(r).split('/').map(Number); const f = b ? a / b : a; return f ? `${Math.round(f * 100) / 100}fps` : ''; }
+function expiryText(ui) {
+  if (!ui) return '…';
+  if (!ui.exp_date || ui.exp_date === 'null') return 'اشتراك غير محدود';
+  const d = new Date(+ui.exp_date * 1000);
+  const days = Math.ceil((d - Date.now()) / 86400000);
+  const ds = `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+  return days < 0 ? `انتهى الاشتراك ${ds}` : `ينتهي ${ds} · باقي ${days} يوم`;
+}
 
 // ───────── تخزين دائم ─────────
 function usePersist(key, init) {
@@ -83,33 +104,54 @@ export default function App() {
   return <Boundary><Root /></Boundary>;
 }
 
-function Root() {
-  const [accounts, setAccounts, l1] = usePersist('accounts', []);
-  const [activeId, setActiveId, l2] = usePersist('activeId', null);
-  const [adding, setAdding] = useState(false);
-  if (!l1 || !l2) return <Center><ActivityIndicator color={C.red} /></Center>;
-  const acc = accounts.find((a) => a.id === activeId) || accounts[0];
-  if (!acc || adding)
-    return (
-      <Login
-        onCancel={accounts.length ? () => setAdding(false) : null}
-        onDone={(a) => { setAccounts((p) => [...p, a]); setActiveId(a.id); setAdding(false); }}
-      />
-    );
-  return (
-    <Main
-      key={acc.id} acc={acc} accounts={accounts} switchTo={setActiveId}
-      addAccount={() => setAdding(true)}
-      removeAccount={(id) => { setAccounts((p) => p.filter((a) => a.id !== id)); setActiveId(null); }}
-    />
-  );
-}
-
 const Center = ({ children }) => (
   <View style={{ flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
     <StatusBar barStyle="light-content" />{children}
   </View>
 );
+
+function Root() {
+  const [accounts, setAccounts, l1] = usePersist('accounts', []);
+  const [profiles, setProfiles, l2] = usePersist('profiles', []);
+  const [tmdbKey, setTmdbKey, l3] = usePersist('tmdbKey', '');
+  const [pid, setPid] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [login, setLogin] = useState(null);
+  useEffect(() => { ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); }, []);
+
+  if (!l1 || !l2 || !l3) return <Center><ActivityIndicator color={C.red} /></Center>;
+
+  if (login || !accounts.length)
+    return (
+      <Login
+        onCancel={accounts.length ? () => setLogin(null) : null}
+        onDone={(a) => {
+          setAccounts((p) => [...p, a]);
+          const cb = login && login.cb;
+          setLogin(null);
+          if (cb) cb(a); else if (!profiles.length) setEditing({ isNew: true, accId: a.id, name: a.name });
+        }}
+      />
+    );
+
+  if (editing)
+    return (
+      <ProfileEditor
+        init={editing} accounts={accounts} canDelete={profiles.length > 1}
+        onAddAccount={(draft) => setLogin({ cb: (a) => setEditing({ ...draft, accId: a.id }) })}
+        onSave={(p) => { setProfiles((ps) => (ps.some((x) => x.id === p.id) ? ps.map((x) => (x.id === p.id ? p : x)) : [...ps, p])); setEditing(null); }}
+        onDelete={(id) => { setProfiles((ps) => ps.filter((x) => x.id !== id)); setEditing(null); }}
+        onCancel={profiles.length ? () => setEditing(null) : null}
+      />
+    );
+
+  const prof = profiles.find((p) => p.id === pid);
+  const acc = prof && accounts.find((a) => a.id === prof.accId);
+  if (!profiles.length) return <ProfileEditor init={{ isNew: true, accId: accounts[0].id }} accounts={accounts} onAddAccount={(draft) => setLogin({ cb: (a) => setEditing({ ...draft, accId: a.id }) })} onSave={(p) => setProfiles([p])} />;
+  if (!prof || !acc)
+    return <ProfilePicker profiles={profiles} accounts={accounts} onPick={(p) => setPid(p.id)} onEdit={(p) => setEditing(p)} onAdd={() => setEditing({ isNew: true, accId: accounts[0].id })} />;
+  return <Main key={prof.id} acc={acc} profile={prof} tmdbKey={tmdbKey} setTmdbKey={setTmdbKey} onSwitch={() => setPid(null)} />;
+}
 
 function Login({ onDone, onCancel }) {
   const [f, setF] = useState({ name: '', server: '', username: '', password: '' });
@@ -129,10 +171,8 @@ function Login({ onDone, onCancel }) {
     setBusy(false);
   };
   const field = (k, ph, extra = {}) => (
-    <TextInput
-      style={st.input} placeholder={ph} placeholderTextColor={C.dim} value={f[k]}
-      onChangeText={(t) => setF({ ...f, [k]: t })} autoCapitalize="none" autoCorrect={false} {...extra}
-    />
+    <TextInput style={st.input} placeholder={ph} placeholderTextColor={C.dim} value={f[k]}
+      onChangeText={(t) => setF({ ...f, [k]: t })} autoCapitalize="none" autoCorrect={false} {...extra} />
   );
   return (
     <Center>
@@ -150,44 +190,176 @@ function Login({ onDone, onCancel }) {
   );
 }
 
+// ───────── الملفات الشخصية (مثل نتفلكس) ─────────
+const AV_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#f4511e', '#6d4c41'];
+const AV_EMOJI = ['😎', '🦁', '🐼', '🚀', '🎮', '⚽', '🎬', '👑'];
+function Avatar({ av, size = 100 }) {
+  const r = size * 0.18;
+  if (av && av.type === 'img') return <Image source={{ uri: av.value }} style={{ width: size, height: size, borderRadius: r }} />;
+  const a = av || { color: AV_COLORS[0], value: AV_EMOJI[0] };
+  return (
+    <View style={{ width: size, height: size, borderRadius: r, backgroundColor: a.color, alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ fontSize: size * 0.5 }}>{a.value}</Text>
+    </View>
+  );
+}
+
+function useAccountInfo(accounts) {
+  const [info, setInfo] = useState({});
+  useEffect(() => {
+    accounts.forEach((a) => api(a, '').then((r) => setInfo((m) => ({ ...m, [a.id]: r && r.user_info }))).catch(() => {}));
+  }, [accounts.length]);
+  return info;
+}
+
+function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
+  const [edit, setEdit] = useState(false);
+  const info = useAccountInfo(accounts);
+  const size = (W - 32 * 2 - 24) / 2;
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <StatusBar barStyle="light-content" />
+      <View style={[st.header, { justifyContent: 'center' }]}>
+        <Text style={st.h2}>{edit ? 'تعديل الملفات' : 'مين بيتفرّج؟'}</Text>
+        <TouchableOpacity style={{ position: 'absolute', right: 16 }} onPress={() => setEdit(!edit)}>
+          <Text style={{ color: '#fff', fontWeight: '700' }}>{edit ? 'تم' : 'تعديل'}</Text>
+        </TouchableOpacity>
+      </View>
+      <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 24, padding: 32 }}>
+        {profiles.map((p) => {
+          const acc = accounts.find((a) => a.id === p.accId);
+          return (
+            <TouchableOpacity key={p.id} style={{ width: size, alignItems: 'center' }} onPress={() => (edit ? onEdit(p) : onPick(p))}>
+              <View>
+                <Avatar av={p.avatar} size={size} />
+                {edit && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: size * 0.18, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="pencil" size={36} color="#fff" /></View>}
+              </View>
+              <Text style={[st.h3, { marginTop: 8 }]}>{p.name}</Text>
+              {acc && <Text style={{ color: C.dim, fontSize: 11, textAlign: 'center', marginTop: 2 }}>{expiryText(info[acc.id])}</Text>}
+            </TouchableOpacity>
+          );
+        })}
+        {profiles.length < 6 && (
+          <TouchableOpacity style={{ width: size, alignItems: 'center' }} onPress={onAdd}>
+            <View style={{ width: size, height: size, borderRadius: size * 0.18, borderWidth: 2, borderColor: '#444', alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="add" size={60} color="#888" />
+            </View>
+            <Text style={[st.h3, { marginTop: 8, color: C.dim }]}>إضافة ملف</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccount, canDelete }) {
+  const [name, setName] = useState(init.name || '');
+  const [avatar, setAvatar] = useState(init.avatar || { type: 'emoji', value: AV_EMOJI[Math.floor(Math.random() * 8)], color: AV_COLORS[Math.floor(Math.random() * 8)] });
+  const [accId, setAccId] = useState(init.accId || (accounts[0] && accounts[0].id));
+  const id = init.id || String(Date.now());
+  const pickPhoto = async () => {
+    try {
+      const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.3, base64: true });
+      if (!r.canceled && r.assets && r.assets[0] && r.assets[0].base64) setAvatar({ type: 'img', value: 'data:image/jpeg;base64,' + r.assets[0].base64 });
+    } catch (e) { Alert.alert('تعذّر فتح الصور', String(e.message || e)); }
+  };
+  const save = () => {
+    if (!name.trim()) return Alert.alert('اكتب اسم الملف');
+    onSave({ id, name: name.trim(), avatar, accId });
+  };
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <StatusBar barStyle="light-content" />
+      <View style={st.header}>
+        {onCancel ? <TouchableOpacity onPress={onCancel}><Text style={{ color: C.dim }}>إلغاء</Text></TouchableOpacity> : <View />}
+        <Text style={st.h2}>{init.isNew ? 'ملف جديد' : 'تعديل الملف'}</Text>
+        <TouchableOpacity onPress={save}><Text style={{ color: C.red, fontWeight: '800', fontSize: 16 }}>حفظ</Text></TouchableOpacity>
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 20, alignItems: 'center' }}>
+        <Avatar av={avatar} size={130} />
+        <TouchableOpacity style={[st.btnDark, { marginTop: 14 }]} onPress={pickPhoto}>
+          <Ionicons name="image-outline" size={18} color="#fff" /><Text style={st.btnTxt}> صورة من الجوال</Text>
+        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, marginVertical: 18 }}>
+          {AV_EMOJI.map((e, i) => (
+            <TouchableOpacity key={e} onPress={() => setAvatar({ type: 'emoji', value: e, color: AV_COLORS[i] })}>
+              <Avatar av={{ type: 'emoji', value: e, color: AV_COLORS[i] }} size={56} />
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TextInput style={st.input} placeholder="اسم الملف" placeholderTextColor={C.dim} value={name} onChangeText={setName} />
+        <Text style={[st.h3, { alignSelf: 'flex-start', marginTop: 10, marginBottom: 6 }]}>الحساب المرتبط</Text>
+        {accounts.map((a) => (
+          <TouchableOpacity key={a.id} style={[st.sheetRow, { width: '100%' }]} onPress={() => setAccId(a.id)}>
+            <Ionicons name={accId === a.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={C.red} />
+            <Text style={st.sheetTxt}>{a.name}</Text>
+            <Text style={{ color: C.dim, fontSize: 12 }}>{a.server.replace(/^https?:\/\//, '')}</Text>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity style={[st.sheetRow, { width: '100%' }]} onPress={() => onAddAccount({ ...init, id, name, avatar })}>
+          <Ionicons name="add-circle" size={20} color="#fff" /><Text style={st.sheetTxt}>إضافة حساب Xtream جديد</Text>
+        </TouchableOpacity>
+        {!init.isNew && canDelete && (
+          <TouchableOpacity style={{ marginTop: 30 }} onPress={() => Alert.alert('حذف الملف', `حذف ${init.name}؟`, [{ text: 'إلغاء' }, { text: 'حذف', style: 'destructive', onPress: () => onDelete(init.id) }])}>
+            <Text style={{ color: C.red, fontWeight: '700' }}>حذف الملف</Text>
+          </TouchableOpacity>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ───────── تجهيز البيانات ─────────
 function prepare(lc, ls, vc, vs, sc, ss) {
   const arr = (x) => (Array.isArray(x) ? x : []);
   const sortCats = (cats) => arr(cats)
     .map((c) => ({ ...c, ...parseName(c.category_name) }))
     .sort((a, b) => (isAr(b.category_name) ? 1 : 0) - (isAr(a.category_name) ? 1 : 0));
   const group = (items) => { const m = {}; items.forEach((i) => { (m[i.category_id] = m[i.category_id] || []).push(i); }); return m; };
-  // العربي أولاً: إذا كانت الفئة عربية أو الاسم يبدأ بـ AR أو فيه حروف عربية
-  const arSet = (cats) => new Set(arr(cats).filter((c) => isAr(c.category_name)).map((c) => c.category_id));
-  const mark = (set) => (s) => ({ ...s, clean: parseName(s.name).clean, ar: set.has(s.category_id) || isAr(s.name) || /[؀-ۿ]/.test(s.name) ? 1 : 0 });
+  const catNames = (cats) => { const m = {}; arr(cats).forEach((c) => { m[c.category_id] = c.category_name || ''; }); return m; };
+  const mark = (names) => (s) => {
+    const cn = names[s.category_id] || '';
+    const ar = isAr(cn) || isAr(s.name) || /[؀-ۿ]/.test(s.name) ? 1 : 0;
+    return { ...s, clean: parseName(s.name).clean, ar, region: isAnime(cn) || isAnime(s.name) ? 'anime' : ar ? 'ar' : 'foreign' };
+  };
   const arFirst = (l) => l.sort((a, b) => b.ar - a.ar);
-  const live = arFirst(arr(ls).filter((s) => !isSep(s.name)).map(mark(arSet(lc))));
-  const movies = arFirst(arr(vs).map(mark(arSet(vc))));
-  const series = arFirst(arr(ss).map(mark(arSet(sc))));
+  const live = arFirst(arr(ls).filter((s) => !isSep(s.name)).map(mark(catNames(lc))));
+  const movies = arFirst(arr(vs).map(mark(catNames(vc))));
+  const series = arFirst(arr(ss).map(mark(catNames(sc))));
+  const titles = new Map();
+  movies.forEach((m) => { const k = norm(m.clean); if (k && !titles.has(k)) titles.set(k, { type: 'movie', item: m }); });
+  series.forEach((m) => { const k = norm(m.clean); if (k && !titles.has(k)) titles.set(k, { type: 'series', item: m }); });
   return {
     liveCats: sortCats(lc), live, liveBy: group(live),
     movieCats: sortCats(vc), movies, movieBy: group(movies),
     movieRecent: [...movies].sort((a, b) => b.ar - a.ar || (+b.added || 0) - (+a.added || 0)).slice(0, 40),
     seriesCats: sortCats(sc), series, seriesBy: group(series),
     seriesRecent: [...series].sort((a, b) => b.ar - a.ar || (+b.last_modified || 0) - (+a.last_modified || 0)).slice(0, 40),
+    titles,
   };
 }
 
-function Main({ acc, accounts, switchTo, addAccount, removeAccount }) {
+function Main({ acc, profile, tmdbKey, setTmdbKey, onSwitch }) {
+  const pk = profile.id;
   const [tab, setTab] = useState('home');
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
-  const [fav, setFav] = usePersist('fav_' + acc.id, { live: {}, movie: {}, series: {} });
-  const [prog, setProg] = usePersist('prog_' + acc.id, {});
-  const [recent, setRecent] = usePersist('recent_' + acc.id, []);
-  const [hidden, setHidden] = usePersist('hidden_' + acc.id, []);
+  const [ui, setUi] = useState(null);
+  const [fav, setFav] = usePersist('fav_' + pk, { live: {}, movie: {}, series: {} });
+  const [prog, setProg] = usePersist('prog_' + pk, {});
+  const [recent, setRecent] = usePersist('recent_' + pk, []);
+  const [hidden, setHidden] = usePersist('hidden_' + pk, []);
   const [player, setPlayer] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [actor, setActor] = useState(null);
   const [menu, setMenu] = useState(false);
+  const [keyDraft, setKeyDraft] = useState(tmdbKey);
 
   const load = useCallback(async () => {
     setErr(null); setD(null);
     try {
-      const r = await Promise.all(['get_live_categories', 'get_live_streams', 'get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series'].map((x) => api(acc, x)));
+      const [u, ...r] = await Promise.all(['', 'get_live_categories', 'get_live_streams', 'get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series'].map((x) => api(acc, x)));
+      setUi(u && u.user_info);
       setD(prepare(...r));
     } catch (e) { setErr(String(e.message || e)); }
   }, [acc]);
@@ -195,39 +367,60 @@ function Main({ acc, accounts, switchTo, addAccount, removeAccount }) {
 
   const toggleFav = (type, id, item) => setFav((p) => {
     const t = { ...(p[type] || {}) };
-    if (t[id]) delete t[id]; else t[id] = item;
+    if (t[id]) delete t[id];
+    else t[id] = type === 'live' ? item : { item, addedAt: Date.now(), status: 'later' };
     return { ...p, [type]: t };
   });
-  const saveProg = useCallback((p, pos, dur) =>
-    setProg((x) => ({ ...x, [p.key]: { meta: p.meta, url: p.url, pos, dur, t: Date.now() } })), []);
+  const setStatus = (type, id, item, status) => setFav((p) => {
+    const t = { ...(p[type] || {}) };
+    t[id] = { ...(t[id] || { item, addedAt: Date.now() }), status };
+    return { ...p, [type]: t };
+  });
+  const saveProg = useCallback((p, pos, dur) => {
+    setProg((x) => ({ ...x, [p.key]: { meta: p.meta, url: p.url, pos, dur, t: Date.now() } }));
+    const m = p.meta || {};
+    if (m.ftype && dur > 0 && pos / dur > 0.92)
+      setFav((f) => { const t = f[m.ftype] || {}; if (!t[m.fid] || t[m.fid].status === 'watched') return f; return { ...f, [m.ftype]: { ...t, [m.fid]: { ...t[m.fid], status: 'watched' } } }; });
+  }, []);
 
-  if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity></Center>;
-  if (!d) return <Center><ActivityIndicator color={C.red} size="large" /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
+  if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity><TouchableOpacity style={{ marginTop: 14 }} onPress={onSwitch}><Text style={{ color: C.dim }}>تبديل الملف</Text></TouchableOpacity></Center>;
+  if (!d) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
-  const common = { d, acc, fav, toggleFav, prog, openPlayer: setPlayer, openDetail: setDetail };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
-      {tab === 'home' && <Home {...common} onMenu={() => setMenu(true)} />}
+      {tab === 'home' && <Home {...common} profile={profile} onMenu={() => setMenu(true)} />}
       {tab === 'live' && <Live {...common} recent={recent} setRecent={setRecent} hidden={hidden} setHidden={setHidden} />}
       {tab === 'movie' && <Vod {...common} type="movie" />}
       {tab === 'series' && <Vod {...common} type="series" />}
+      {tab === 'list' && <MyList {...common} />}
       <TabBar tab={tab} setTab={setTab} />
       {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} />}
+      {actor && <ActorModal {...common} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); setDetail(x); }} />}
       {player && <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} />}
       <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
         <View style={st.sheetWrap}><View style={st.sheet}>
-          <Text style={st.h2}>الحسابات</Text>
-          {accounts.map((a) => (
-            <TouchableOpacity key={a.id} style={st.sheetRow} onPress={() => { setMenu(false); switchTo(a.id); }}>
-              <Ionicons name={a.id === acc.id ? 'radio-button-on' : 'radio-button-off'} size={20} color={C.red} />
-              <Text style={st.sheetTxt}>{a.name}</Text>
-            </TouchableOpacity>
-          ))}
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); addAccount(); }}><Ionicons name="add-circle" size={20} color="#fff" /><Text style={st.sheetTxt}>إضافة حساب</Text></TouchableOpacity>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+            <Avatar av={profile.avatar} size={56} />
+            <View style={{ marginLeft: 12, flex: 1 }}>
+              <Text style={st.h2}>{profile.name}</Text>
+              <Text style={{ color: C.dim }}>{acc.name}</Text>
+            </View>
+          </View>
+          <View style={{ backgroundColor: C.card2, borderRadius: 14, padding: 14, marginBottom: 8 }}>
+            <Text style={st.h3}>الاشتراك</Text>
+            <Text style={{ color: ui && ui.exp_date && (+ui.exp_date * 1000 - Date.now()) < 7 * 86400000 ? C.red : C.dim, marginTop: 4 }}>{expiryText(ui)}</Text>
+            {ui && <Text style={{ color: C.dim, marginTop: 2 }}>الحالة: {ui.status} · الأجهزة: {ui.active_cons || 0}/{ui.max_connections || '?'}</Text>}
+          </View>
+          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); onSwitch(); }}><Ionicons name="people" size={20} color="#fff" /><Text style={st.sheetTxt}>تبديل الملف الشخصي</Text></TouchableOpacity>
           <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); load(); }}><Ionicons name="refresh" size={20} color="#fff" /><Text style={st.sheetTxt}>تحديث القوائم</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={() => Alert.alert('حذف الحساب', `حذف ${acc.name}؟`, [{ text: 'إلغاء' }, { text: 'حذف', style: 'destructive', onPress: () => { setMenu(false); removeAccount(acc.id); } }])}><Ionicons name="trash" size={20} color={C.red} /><Text style={[st.sheetTxt, { color: C.red }]}>حذف الحساب الحالي</Text></TouchableOpacity>
-          <TouchableOpacity style={[st.btnDark, { marginTop: 12 }]} onPress={() => setMenu(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity>
+          <Text style={[st.h3, { marginTop: 14 }]}>مفتاح TMDB (لصور الممثلين وأعمالهم)</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+            <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="API Key" placeholderTextColor={C.dim} value={keyDraft} onChangeText={setKeyDraft} autoCapitalize="none" autoCorrect={false} />
+            <TouchableOpacity style={st.btnRed} onPress={() => { setTmdbKey(keyDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
+          </View>
+          <TouchableOpacity style={[st.btnDark, { marginTop: 16 }]} onPress={() => setMenu(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity>
         </View></View>
       </Modal>
     </View>
@@ -235,24 +428,24 @@ function Main({ acc, accounts, switchTo, addAccount, removeAccount }) {
 }
 
 function TabBar({ tab, setTab }) {
-  const tabs = [['home', 'home', 'الرئيسية'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات']];
+  const tabs = [['home', 'home', 'الرئيسية'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات'], ['list', 'bookmark', 'قائمتي']];
   return (
     <View style={st.tabBar}>
       {tabs.map(([k, ic, label]) => (
         <TouchableOpacity key={k} style={[st.tab, tab === k && st.tabOn]} onPress={() => setTab(k)}>
-          <Ionicons name={tab === k ? ic : ic + '-outline'} size={22} color={tab === k ? C.red : '#fff'} />
-          <Text style={{ color: tab === k ? C.red : '#fff', fontSize: 11, fontWeight: '700', marginTop: 2 }}>{label}</Text>
+          <Ionicons name={tab === k ? ic : ic + '-outline'} size={21} color={tab === k ? C.red : '#fff'} />
+          <Text style={{ color: tab === k ? C.red : '#fff', fontSize: 10, fontWeight: '700', marginTop: 2 }}>{label}</Text>
         </TouchableOpacity>
       ))}
     </View>
   );
 }
 
-// ───────── المشغّل (VLC — يشغّل كل الصيغ: mkv, ts, m3u8, mp4…) ─────────
+// ───────── المشغّل (VLC — يشغّل كل الصيغ) ─────────
 const UA = 'VLC/3.0.20 LibVLC/3.0.20';
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 
-function VPlayer({ url, style, resume = 0, onTime, onClose, title }) {
+function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
   const ref = useRef(null);
   const [paused, setPaused] = useState(false);
   const [t, setT] = useState(0);
@@ -262,23 +455,41 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title }) {
   const [show, setShow] = useState(true);
   const [key, setKey] = useState(0);
   const [barW, setBarW] = useState(1);
+  const [vinfo, setVinfo] = useState(null);
+  const [textTrack, setTextTrack] = useState(undefined);
+  const [audioTrack, setAudioTrack] = useState(undefined);
+  const [subUri, setSubUri] = useState(undefined);
+  const [sheet, setSheet] = useState(false);
+  const [subLink, setSubLink] = useState('');
   const tries = useRef(0);
   const resumed = useRef(false);
   const hideT = useRef(null);
   const poke = () => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 4000); };
   useEffect(() => { poke(); return () => clearTimeout(hideT.current); }, []);
   const seekTo = (sec) => { if (dur > 0 && ref.current) { ref.current.seek(Math.max(0, Math.min(0.999, sec / dur))); setT(sec); } };
+  const h = (vinfo && vinfo.videoSize && vinfo.videoSize.height) || (tech && tech.height);
+  const badges = [resLabel(h), tech && tech.fps, tech && tech.codec].filter(Boolean);
+  const full = !!onClose;
+
+  const pickSubFile = async () => {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      if (!r.canceled && r.assets && r.assets[0]) { setSubUri(r.assets[0].uri); setSheet(false); }
+    } catch (e) { Alert.alert('تعذّر فتح الملف', String(e.message || e)); }
+  };
 
   return (
     <View style={[{ backgroundColor: '#000' }, style]}>
       <VLCPlayer
         key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay resizeMode="contain"
+        textTrack={textTrack} audioTrack={audioTrack} subtitleUri={subUri}
         source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect'] }}
+        onLoad={(e) => setVinfo(e)}
         onProgress={(e) => {
-          const ct = (e.currentTime || 0) / 1000, d = (e.duration || 0) / 1000;
-          setT(ct); setDur(d); if (!started) setStarted(true); setErr(''); tries.current = 0;
-          if (!resumed.current && resume > 5 && d > 0) { resumed.current = true; ref.current && ref.current.seek(resume / d); }
-          onTime && onTime(ct, d);
+          const ct = (e.currentTime || 0) / 1000, dd = (e.duration || 0) / 1000;
+          setT(ct); setDur(dd); if (!started) setStarted(true); setErr(''); tries.current = 0;
+          if (!resumed.current && resume > 5 && dd > 0) { resumed.current = true; ref.current && ref.current.seek(resume / dd); }
+          onTime && onTime(ct, dd);
         }}
         onPlaying={() => { setStarted(true); setErr(''); }}
         onError={() => {
@@ -294,18 +505,26 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title }) {
           </View>
         )}
         {show && (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)' }]}>
-            <SafeAreaView style={{ flexDirection: 'row', alignItems: 'center', padding: 10 }}>
-              {onClose && <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>}
-              {!!title && <Text style={[st.h3, { flex: 1, marginLeft: 10 }]} numberOfLines={1}>{title}</Text>}
-            </SafeAreaView>
-            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 40 }}>
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', padding: full ? 18 : 8, paddingHorizontal: full ? 40 : 8 }}>
+              {full && <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>}
+              <View style={{ flex: 1, marginHorizontal: 10 }}>
+                {!!title && <Text style={st.h3} numberOfLines={1}>{title}</Text>}
+                {badges.length > 0 && (
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
+                    {badges.map((b) => <View key={b} style={st.badge}><Text style={st.badgeTxt}>{b}</Text></View>)}
+                  </View>
+                )}
+              </View>
+              <TouchableOpacity onPress={() => { setSheet(true); poke(); }} style={st.iconBtn}><Ionicons name="text" size={20} color="#fff" /></TouchableOpacity>
+            </View>
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 50 }}>
               {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t - 10); poke(); }}><Ionicons name="play-back" size={34} color="#fff" /></TouchableOpacity>}
-              <TouchableOpacity onPress={() => { setPaused(!paused); poke(); }}><Ionicons name={paused ? 'play' : 'pause'} size={48} color="#fff" /></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setPaused(!paused); poke(); }}><Ionicons name={paused ? 'play' : 'pause'} size={50} color="#fff" /></TouchableOpacity>
               {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t + 10); poke(); }}><Ionicons name="play-forward" size={34} color="#fff" /></TouchableOpacity>}
             </View>
             {dur > 0 ? (
-              <SafeAreaView style={{ paddingHorizontal: 16, paddingBottom: 14 }}>
+              <View style={{ paddingHorizontal: full ? 40 : 12, paddingBottom: full ? 20 : 8 }}>
                 <TouchableOpacity activeOpacity={1} onLayout={(e) => setBarW(e.nativeEvent.layout.width)} onPress={(e) => { seekTo((e.nativeEvent.locationX / barW) * dur); poke(); }} style={{ paddingVertical: 10 }}>
                   <View style={{ height: 4, backgroundColor: '#555', borderRadius: 2 }}>
                     <View style={{ height: 4, width: `${Math.min(100, (t / dur) * 100)}%`, backgroundColor: C.red, borderRadius: 2 }} />
@@ -313,9 +532,9 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title }) {
                 </TouchableOpacity>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                   <Text style={{ color: '#fff', fontSize: 12 }}>{fmt(t)}</Text>
-                  <Text style={{ color: '#fff', fontSize: 12 }}>{fmt(dur)}</Text>
+                  <Text style={{ color: '#fff', fontSize: 12 }}>-{fmt(dur - t)}</Text>
                 </View>
-              </SafeAreaView>
+              </View>
             ) : (
               <View style={{ padding: 12, flexDirection: 'row', alignItems: 'center' }}>
                 <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.red, marginRight: 6 }} /><Text style={{ color: '#fff', fontWeight: '700' }}>مباشر</Text>
@@ -324,19 +543,62 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title }) {
           </View>
         )}
       </TouchableOpacity>
+
+      <Modal visible={sheet} transparent animationType="fade" supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']} onRequestClose={() => setSheet(false)}>
+        <TouchableOpacity activeOpacity={1} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center' }} onPress={() => setSheet(false)}>
+          <TouchableOpacity activeOpacity={1} style={{ width: 420, maxWidth: '92%', maxHeight: '90%', backgroundColor: C.card, borderRadius: 18, padding: 16 }}>
+            <ScrollView>
+              <Text style={st.h2}>الترجمة</Text>
+              <TrackRow label="بدون ترجمة" on={textTrack === -1} onPress={() => setTextTrack(-1)} />
+              {((vinfo && vinfo.textTracks) || []).filter((x) => x.id !== -1).map((x) => <TrackRow key={'t' + x.id} label={x.name} on={textTrack === x.id} onPress={() => setTextTrack(x.id)} />)}
+              <TrackRow icon="document-attach-outline" label="إضافة ملف ترجمة (srt / vtt / ass)" onPress={pickSubFile} />
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+                <TextInput style={[st.input, { flex: 1, marginBottom: 0, backgroundColor: C.card2 }]} placeholder="أو الصق رابط ملف ترجمة" placeholderTextColor={C.dim} value={subLink} onChangeText={setSubLink} autoCapitalize="none" autoCorrect={false} />
+                <TouchableOpacity style={st.btnRed} onPress={() => { if (subLink.trim()) { setSubUri(subLink.trim()); setSheet(false); } }}><Text style={st.btnTxt}>إضافة</Text></TouchableOpacity>
+              </View>
+              {((vinfo && vinfo.audioTracks) || []).length > 1 && (
+                <>
+                  <Text style={[st.h2, { marginTop: 16 }]}>الصوت</Text>
+                  {vinfo.audioTracks.filter((x) => x.id !== -1).map((x) => <TrackRow key={'a' + x.id} label={x.name} on={audioTrack === x.id} onPress={() => setAudioTrack(x.id)} />)}
+                </>
+              )}
+              <Text style={[st.h2, { marginTop: 16 }]}>معلومات الفيديو</Text>
+              <Text style={{ color: C.dim, marginTop: 6, lineHeight: 22 }}>
+                {[
+                  vinfo && vinfo.videoSize && vinfo.videoSize.width ? `الدقة: ${vinfo.videoSize.width}×${vinfo.videoSize.height} (${resLabel(vinfo.videoSize.height)})` : tech && tech.height ? `الدقة: ${tech.width}×${tech.height} (${resLabel(tech.height)})` : 'الدقة: …',
+                  tech && tech.fps ? `الفريم: ${tech.fps}` : null,
+                  tech && tech.codec ? `الترميز: ${tech.codec}` : null,
+                  tech && tech.audio ? `الصوت: ${tech.audio}` : null,
+                  tech && tech.bitrate ? `البت ريت: ${tech.bitrate} kbps` : null,
+                ].filter(Boolean).join('\n')}
+              </Text>
+            </ScrollView>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
 
+const TrackRow = ({ label, on, onPress, icon }) => (
+  <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#252a36' }} onPress={onPress}>
+    <Ionicons name={icon || (on ? 'checkmark-circle' : 'ellipse-outline')} size={20} color={on ? C.red : '#fff'} />
+    <Text style={{ color: '#fff', marginLeft: 10, flex: 1 }}>{label}</Text>
+  </TouchableOpacity>
+);
+
 function PlayerModal({ p, onClose, onProgress }) {
   const last = useRef({ t: 0, d: 0, saved: 0 });
   const save = () => { const { t, d } = last.current; if (p.key && d > 0 && t > 3) onProgress(p, t, d); };
-  useEffect(() => () => save(), []);
+  useEffect(() => {
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    return () => { save(); ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
+  }, []);
   return (
     <Modal visible animationType="fade" supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose}>
       <StatusBar hidden />
       <VPlayer
-        url={p.url} title={p.title} resume={p.resume || 0} onClose={onClose} style={{ flex: 1 }}
+        url={p.url} title={p.title} tech={p.tech} resume={p.resume || 0} onClose={onClose} style={{ flex: 1 }}
         onTime={(t, d) => { last.current.t = t; last.current.d = d; if (Date.now() - last.current.saved > 5000) { last.current.saved = Date.now(); save(); } }}
       />
     </Modal>
@@ -348,19 +610,21 @@ function MiniPlayer({ url }) {
 }
 
 // ───────── الرئيسية ─────────
-function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc }) {
+const favItems = (fav, type) => Object.values(fav[type] || {}).map((x) => (x && x.item ? x.item : x));
+
+function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile }) {
   const hero = d.movieRecent.slice(0, 10);
   const [idx, setIdx] = useState(0);
   const ref = useRef(null);
   useEffect(() => {
     if (!hero.length) return;
-    const iv = setInterval(() => setIdx((i) => { const n = (i + 1) % hero.length; ref.current?.scrollToIndex({ index: n, animated: true }); return n; }), 6000);
+    const iv = setInterval(() => setIdx((i) => { const n = (i + 1) % hero.length; ref.current && ref.current.scrollToIndex({ index: n, animated: true }); return n; }), 6000);
     return () => clearInterval(iv);
   }, [hero.length]);
   const cw = Object.entries(prog).map(([k, v]) => ({ k, ...v })).filter((v) => v.dur && v.pos / v.dur < 0.95).sort((a, b) => b.t - a.t).slice(0, 20);
   const liveFav = Object.values(fav.live || {});
-  const movieFav = Object.values(fav.movie || {});
-  const seriesFav = Object.values(fav.series || {});
+  const later = Object.entries(fav.movie || {}).concat(Object.entries(fav.series || {}).map(([k, v]) => [k, { ...v, type: 'series' }]))
+    .filter(([, v]) => v && v.item && v.status !== 'watched').sort((a, b) => b[1].addedAt - a[1].addedAt).map(([, v]) => v);
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
@@ -379,7 +643,7 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc }) {
                 <Text style={[st.h1, { fontSize: 32, textAlign: 'center', marginVertical: 8 }]} numberOfLines={2}>{item.clean}</Text>
                 <Text style={{ color: '#ddd', marginBottom: 14 }}>{[yearOf(item), item.rating ? `★ ${(+item.rating).toFixed(1)}` : ''].filter(Boolean).join(' · ')}</Text>
                 <View style={{ flexDirection: 'row', gap: 12 }}>
-                  <TouchableOpacity style={st.btnRed} onPress={() => openPlayer({ url: vodUrl(acc, item.stream_id, item.container_extension), title: item.clean, key: 'm' + item.stream_id, meta: { title: item.clean, image: item.stream_icon }, resume: prog['m' + item.stream_id]?.pos || 0 })}>
+                  <TouchableOpacity style={st.btnRed} onPress={() => openDetail({ type: 'movie', item, autoplay: true })}>
                     <Ionicons name="play" size={18} color="#fff" /><Text style={st.btnTxt}> تشغيل</Text>
                   </TouchableOpacity>
                   <TouchableOpacity style={st.btnDark} onPress={() => openDetail({ type: 'movie', item })}>
@@ -393,7 +657,8 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc }) {
         <SafeAreaView style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8 }}>
             <TouchableOpacity style={st.accPill} onPress={onMenu}>
-              <Text style={st.h3}>{acc.name}</Text>
+              <Avatar av={profile.avatar} size={28} />
+              <Text style={[st.h3, { marginLeft: 8 }]}>{profile.name}</Text>
               <View style={{ backgroundColor: C.red, borderRadius: 12, marginLeft: 8, padding: 2 }}><Ionicons name="chevron-down" size={16} color="#fff" /></View>
             </TouchableOpacity>
             <TouchableOpacity style={st.iconBtn} onPress={onMenu}><Ionicons name="settings-outline" size={22} color="#fff" /></TouchableOpacity>
@@ -405,11 +670,11 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc }) {
       {cw.length > 0 && <Row title="متابعة المشاهدة">
         <FlatList horizontal data={cw} keyExtractor={(x) => x.k} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
           renderItem={({ item }) => (
-            <TouchableOpacity style={{ width: 240 }} onPress={() => openPlayer({ url: item.url, title: item.meta.title, key: item.k, meta: item.meta, resume: item.pos })}>
+            <TouchableOpacity style={{ width: 240 }} onPress={() => openPlayer({ url: item.url, title: item.meta.title, key: item.k, meta: item.meta, tech: item.meta.tech, resume: item.pos })}>
               <Image source={{ uri: item.meta.image }} style={{ width: 240, height: 135, borderRadius: 14, backgroundColor: C.card }} />
               <View style={st.progBg}><View style={[st.progFg, { width: `${Math.min(100, (item.pos / item.dur) * 100)}%` }]} /></View>
               <Text style={[st.h3, { marginTop: 6 }]} numberOfLines={1}>{item.meta.title}</Text>
-              <Text style={{ color: C.dim }}>متابعة</Text>
+              <Text style={{ color: C.dim }}>متابعة · باقي {fmt(item.dur - item.pos)}</Text>
             </TouchableOpacity>
           )} />
       </Row>}
@@ -424,8 +689,10 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc }) {
           )} />
       </Row>}
 
-      {movieFav.length > 0 && <PosterRow title="أفلامي المفضلة" items={movieFav} type="movie" onOpen={openDetail} />}
-      {seriesFav.length > 0 && <PosterRow title="مسلسلاتي المفضلة" items={seriesFav} type="series" onOpen={openDetail} />}
+      {later.length > 0 && <Row title="بدي أشوفها">
+        <FlatList horizontal data={later.slice(0, 40)} keyExtractor={(x, i) => String(i)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
+          renderItem={({ item: v }) => { const type = v.item.series_id ? 'series' : 'movie'; return <Poster item={v.item} type={type} onPress={() => openDetail({ type, item: v.item })} />; }} />
+      </Row>}
       <PosterRow title="مسلسلات أُضيفت حديثاً" items={d.seriesRecent} type="series" onOpen={openDetail} />
     </ScrollView>
   );
@@ -455,13 +722,14 @@ function Logo({ uri, name = '', size = 56 }) {
 const idOf = (type, x) => String(type === 'movie' ? x.stream_id : x.series_id);
 const imgOf = (type, x) => (type === 'movie' ? x.stream_icon : x.cover);
 
-function Poster({ item, type, onPress, w = 130 }) {
+function Poster({ item, type, onPress, w = 130, badge }) {
   const r = parseFloat(item.rating);
   return (
     <TouchableOpacity style={{ width: w }} onPress={onPress}>
       <View>
         <Image source={{ uri: imgOf(type, item) }} style={{ width: w, height: w * 1.48, borderRadius: 12, backgroundColor: C.card }} />
         {r > 0 && <View style={st.rating}><Text style={{ color: C.gold, fontWeight: '800', fontSize: 12 }}>★ {r.toFixed(1)}</Text></View>}
+        {badge}
       </View>
       <Text style={{ color: '#fff', fontWeight: '600', marginTop: 6 }} numberOfLines={2}>{item.clean}</Text>
       <Text style={{ color: C.dim, fontSize: 12 }}>{yearOf(item)}</Text>
@@ -480,7 +748,7 @@ const PosterRow = ({ title, items, type, onOpen, onAll }) => (
 // ───────── البث المباشر ─────────
 const ROW_H = 76;
 function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, openPlayer }) {
-  const [cat, setCat] = useState(null); // null = شاشة الفئات
+  const [cat, setCat] = useState(null);
   const [q, setQ] = useState('');
   const [searching, setSearching] = useState(false);
   const [cur, setCur] = useState(null);
@@ -576,31 +844,31 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
           )}
         />
       ) : (
-      <FlatList
-        data={list} keyExtractor={(x) => String(x.stream_id)}
-        getItemLayout={(_, i) => ({ length: ROW_H, offset: ROW_H * i, index: i })}
-        initialNumToRender={12} windowSize={7} maxToRenderPerBatch={20}
-        contentContainerStyle={{ paddingBottom: 120 }}
-        ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>لا توجد قنوات</Text>}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={[st.chRow, cur && cur.stream_id === item.stream_id && { borderColor: C.red }]} onPress={() => select(item)} onLongPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean })}>
-            <Logo uri={item.stream_icon} name={item.clean} size={52} />
-            <Text style={[st.h3, { flex: 1, marginHorizontal: 12 }]} numberOfLines={1}>{item.clean}</Text>
-            <TouchableOpacity onPress={() => toggleFav('live', item.stream_id, item)} style={{ padding: 8 }}>
-              <Ionicons name={isFav(item) ? 'heart' : 'heart-outline'} size={22} color={isFav(item) ? C.red : '#fff'} />
+        <FlatList
+          data={list} keyExtractor={(x) => String(x.stream_id)}
+          getItemLayout={(_, i) => ({ length: ROW_H, offset: ROW_H * i, index: i })}
+          initialNumToRender={12} windowSize={7} maxToRenderPerBatch={20}
+          contentContainerStyle={{ paddingBottom: 120 }}
+          ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>لا توجد قنوات</Text>}
+          renderItem={({ item }) => (
+            <TouchableOpacity style={[st.chRow, cur && cur.stream_id === item.stream_id && { borderColor: C.red }]} onPress={() => select(item)} onLongPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean })}>
+              <Logo uri={item.stream_icon} name={item.clean} size={52} />
+              <Text style={[st.h3, { flex: 1, marginHorizontal: 12 }]} numberOfLines={1}>{item.clean}</Text>
+              <TouchableOpacity onPress={() => toggleFav('live', item.stream_id, item)} style={{ padding: 8 }}>
+                <Ionicons name={isFav(item) ? 'heart' : 'heart-outline'} size={22} color={isFav(item) ? C.red : '#fff'} />
+              </TouchableOpacity>
             </TouchableOpacity>
-          </TouchableOpacity>
-        )}
-      />
+          )}
+        />
       )}
 
       <Modal visible={manage} animationType="slide" onRequestClose={() => setManage(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}>
             <Text style={st.h2}>إخفاء الفئات</Text>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
               <TouchableOpacity style={st.btnDark} onPress={() => setHidden(d.liveCats.filter((c) => !isAr(c.category_name)).map((c) => c.category_id))}><Text style={st.btnTxt}>العربي فقط</Text></TouchableOpacity>
-              <TouchableOpacity style={st.btnDark} onPress={() => setHidden([])}><Text style={st.btnTxt}>إظهار الكل</Text></TouchableOpacity>
+              <TouchableOpacity style={st.btnDark} onPress={() => setHidden([])}><Text style={st.btnTxt}>الكل</Text></TouchableOpacity>
               <TouchableOpacity style={st.btnRed} onPress={() => setManage(false)}><Text style={st.btnTxt}>تم</Text></TouchableOpacity>
             </View>
           </View>
@@ -627,7 +895,7 @@ function Vod({ d, type, fav, openDetail }) {
   const cats = type === 'movie' ? d.movieCats : d.seriesCats;
   const by = type === 'movie' ? d.movieBy : d.seriesBy;
   const recentItems = type === 'movie' ? d.movieRecent : d.seriesRecent;
-  const favs = Object.values(fav[type] || {});
+  const favs = favItems(fav, type);
   const [cat, setCat] = useState(null);
   const [pick, setPick] = useState(false);
   const [q, setQ] = useState('');
@@ -641,22 +909,19 @@ function Vod({ d, type, fav, openDetail }) {
   }, [q, cat, items, fav]);
 
   const rows = useMemo(() => [
-    ...(favs.length ? [{ id: 'fav', title: 'المفضلة', items: favs }] : []),
+    ...(favs.length ? [{ id: 'fav', title: 'قائمتي', items: favs }] : []),
     { id: 'recent', title: 'أُضيف حديثاً', items: recentItems },
     ...cats.map((c) => ({ id: c.category_id, title: `${flag(c.code)} ${c.clean}`.trim(), items: by[c.category_id] || [] })).filter((r) => r.items.length),
   ], [cats, by, fav]);
 
-  const catName = cat === 'fav' ? 'المفضلة' : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات';
+  const catName = cat === 'fav' ? 'قائمتي' : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات';
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
       <View style={st.header}>
         <Text style={st.h1}>{type === 'movie' ? 'أفلام' : 'مسلسلات'}</Text>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
-          <TouchableOpacity style={st.iconBtn} onPress={() => setCat(cat === 'fav' ? null : 'fav')}><Ionicons name={cat === 'fav' ? 'heart' : 'heart-outline'} size={22} color={cat === 'fav' ? C.red : '#fff'} /></TouchableOpacity>
-        </View>
+        <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
       </View>
       {searching && <TextInput style={[st.input, { marginHorizontal: 16, width: undefined }]} placeholder="ابحث…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
       <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginBottom: 6 }} onPress={() => setPick(true)}>
@@ -692,32 +957,113 @@ function Vod({ d, type, fav, openDetail }) {
   );
 }
 
+// ───────── قائمتي: ترتيب وفلترة ─────────
+function Chips({ value, onChange, options }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingVertical: 5 }}>
+      {options.map(([k, label]) => (
+        <TouchableOpacity key={k} onPress={() => onChange(k)} style={[st.chip, value === k && st.chipOn]}><Text style={{ color: '#fff', fontWeight: '600' }}>{label}</Text></TouchableOpacity>
+      ))}
+    </ScrollView>
+  );
+}
+
+function MyList({ fav, setStatus, toggleFav, openDetail }) {
+  const [type, setType] = useState('all');
+  const [region, setRegion] = useState('all');
+  const [status, setStatusF] = useState('all');
+  const [sort, setSort] = useState('added');
+  const all = useMemo(() => [
+    ...Object.entries(fav.movie || {}).map(([id, v]) => ({ id, type: 'movie', ...v })),
+    ...Object.entries(fav.series || {}).map(([id, v]) => ({ id, type: 'series', ...v })),
+  ].filter((x) => x.item), [fav]);
+  const list = useMemo(() => {
+    let l = all.filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region) && (status === 'all' || (x.status || 'later') === status));
+    const by = {
+      added: (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
+      name: (a, b) => (a.item.clean || '').localeCompare(b.item.clean || ''),
+      rating: (a, b) => (parseFloat(b.item.rating) || 0) - (parseFloat(a.item.rating) || 0),
+      year: (a, b) => (+yearOf(b.item) || 0) - (+yearOf(a.item) || 0),
+    };
+    return [...l].sort(by[sort]);
+  }, [all, type, region, status, sort]);
+  const colW = (W - 16 * 2 - 12 * 2) / 3;
+
+  return (
+    <SafeAreaView style={{ flex: 1 }}>
+      <View style={st.header}><Text style={st.h1}>قائمتي</Text><Text style={{ color: C.dim }}>{list.length} عنصر</Text></View>
+      <Chips value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />
+      <Chips value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />
+      <Chips value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />
+      <Chips value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['year', '📅 السنة']]} />
+      <FlatList key="mylist" data={list} numColumns={3} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+        contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 10 }}
+        ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>قائمتك فاضية. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
+        renderItem={({ item: x }) => (
+          <Poster item={x.item} type={x.type} w={colW} onPress={() => openDetail({ type: x.type, item: x.item })}
+            badge={
+              <TouchableOpacity style={[st.statusBadge, { backgroundColor: x.status === 'watched' ? C.green : 'rgba(0,0,0,0.75)' }]}
+                onPress={() => setStatus(x.type, x.id, x.item, x.status === 'watched' ? 'later' : 'watched')}
+                onLongPress={() => Alert.alert('إزالة', `إزالة ${x.item.clean} من قائمتي؟`, [{ text: 'إلغاء' }, { text: 'إزالة', style: 'destructive', onPress: () => toggleFav(x.type, x.id, x.item) }])}>
+                <Ionicons name={x.status === 'watched' ? 'checkmark' : 'time-outline'} size={16} color="#fff" />
+              </TouchableOpacity>
+            } />
+        )} />
+    </SafeAreaView>
+  );
+}
+
 // ───────── صفحة التفاصيل ─────────
-function Detail({ x, acc, onClose, openPlayer, prog, fav, toggleFav }) {
+function techOf(info) {
+  const v = (info && info.video) || {};
+  const a = (info && info.audio) || {};
+  if (!v.height && !v.codec_name && !info) return null;
+  return {
+    width: v.width, height: v.height, fps: fpsOf(v.r_frame_rate || v.avg_frame_rate),
+    codec: (v.codec_name || '').toUpperCase().replace('HEVC', 'HEVC (H.265)').replace(/^H264$/, 'H.264'),
+    audio: [a.codec_name && a.codec_name.toUpperCase(), a.channels && `${a.channels}ch`].filter(Boolean).join(' '),
+    bitrate: info && info.bitrate,
+  };
+}
+
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
+  const [cast, setCast] = useState(null);
   const id = idOf(type, item);
   useEffect(() => {
     if (type === 'movie') api(acc, 'get_vod_info', `&vod_id=${id}`).then((r) => setInfo(r || {})).catch(() => setInfo({}));
     else api(acc, 'get_series_info', `&series_id=${id}`).then((r) => { setInfo(r || {}); const ss = Object.keys((r && r.episodes) || {}); setSeason(ss[0]); }).catch(() => setInfo({}));
   }, []);
   const i = (info && info.info) || {};
+  const tmdbId = i.tmdb_id || i.tmdb || item.tmdb;
+  useEffect(() => {
+    if (!info) return;
+    const names = (i.cast || i.actors || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 20).map((n) => ({ name: n }));
+    if (tmdbKey && tmdbId)
+      tmdb(tmdbKey, `/${type === 'movie' ? 'movie' : 'tv'}/${tmdbId}/credits`).then((r) => setCast(r && r.cast && r.cast.length ? r.cast.slice(0, 20).map((c) => ({ id: c.id, name: c.name, character: c.character, photo: tmdbImg(c.profile_path) })) : names)).catch(() => setCast(names));
+    else setCast(names);
+  }, [info]);
+
   const poster = imgOf(type, item);
   const bd = (Array.isArray(i.backdrop_path) ? i.backdrop_path[0] : i.backdrop_path) || i.cover_big || i.movie_image || poster;
-  const isFav = !!(fav[type] || {})[id];
+  const entry = (fav[type] || {})[id];
   const episodes = (info && info.episodes && season && info.episodes[season]) || [];
+  const tech = techOf(i);
 
   const playMovie = () => {
     const ext = (info && info.movie_data && info.movie_data.container_extension) || item.container_extension;
     const key = 'm' + id;
-    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, meta: { title: item.clean, image: bd || poster }, resume: (prog[key] || {}).pos || 0 });
+    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech }, resume: (prog[key] || {}).pos || 0 });
   };
   const playEp = (ep) => {
     const key = 'e' + ep.id;
     const title = `${item.clean} - م${season} ح${ep.episode_num}`;
-    openPlayer({ url: epUrl(acc, ep.id, ep.container_extension), title, key, meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster }, resume: (prog[key] || {}).pos || 0 });
+    const t = techOf(ep.info);
+    openPlayer({ url: epUrl(acc, ep.id, ep.container_extension), title, key, tech: t, meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t }, resume: (prog[key] || {}).pos || 0 });
   };
+  useEffect(() => { if (x.autoplay && info && type === 'movie') playMovie(); }, [info]);
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
@@ -732,17 +1078,41 @@ function Detail({ x, acc, onClose, openPlayer, prog, fav, toggleFav }) {
             <Text style={{ color: C.dim, marginVertical: 6 }}>
               {[yearOf(i.releasedate ? { ...i, name: '' } : item), i.genre, i.duration, (i.rating || item.rating) ? `★ ${(+(i.rating || item.rating)).toFixed(1)}` : ''].filter(Boolean).join(' · ')}
             </Text>
-            <View style={{ flexDirection: 'row', gap: 12, marginVertical: 12 }}>
+            {tech && (tech.height || tech.fps) ? (
+              <View style={{ flexDirection: 'row', gap: 6, marginBottom: 4 }}>
+                {[resLabel(tech.height), tech.fps, tech.codec].filter(Boolean).map((b) => <View key={b} style={st.badge}><Text style={st.badgeTxt}>{b}</Text></View>)}
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10, marginVertical: 12 }}>
               {type === 'movie' && <TouchableOpacity style={[st.btnRed, { flex: 1 }]} onPress={playMovie} disabled={!info}>
                 <Ionicons name="play" size={18} color="#fff" /><Text style={st.btnTxt}> {(prog['m' + id] || {}).pos ? 'متابعة' : 'تشغيل'}</Text>
               </TouchableOpacity>}
               <TouchableOpacity style={[st.btnDark, type !== 'movie' && { flex: 1 }]} onPress={() => toggleFav(type, id, item)}>
-                <Ionicons name={isFav ? 'heart' : 'heart-outline'} size={18} color={isFav ? C.red : '#fff'} /><Text style={st.btnTxt}> المفضلة</Text>
+                <Ionicons name={entry ? 'checkmark' : 'add'} size={18} color={entry ? C.red : '#fff'} /><Text style={st.btnTxt}> قائمتي</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[st.btnDark, entry && entry.status === 'watched' && { backgroundColor: C.green }]} onPress={() => setStatus(type, id, item, entry && entry.status === 'watched' ? 'later' : 'watched')}>
+                <Ionicons name={entry && entry.status === 'watched' ? 'eye' : 'eye-outline'} size={18} color="#fff" /><Text style={st.btnTxt}> شاهدته</Text>
               </TouchableOpacity>
             </View>
             {!info && <ActivityIndicator color={C.red} />}
             {!!(i.plot || i.description) && <Text style={{ color: '#ccc', lineHeight: 21 }}>{i.plot || i.description}</Text>}
-            {!!i.cast && <Text style={{ color: C.dim, marginTop: 8 }} numberOfLines={2}>بطولة: {i.cast}</Text>}
+            {!!i.director && <Text style={{ color: C.dim, marginTop: 8 }}>إخراج: {i.director}</Text>}
+
+            {cast && cast.length > 0 && (
+              <>
+                <Text style={[st.h2, { marginTop: 20, marginBottom: 10 }]}>طاقم التمثيل</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+                  {cast.map((c, k) => (
+                    <TouchableOpacity key={k} style={{ width: 80, alignItems: 'center' }} onPress={() => openActor(c)}>
+                      {c.photo ? <Image source={{ uri: c.photo }} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: C.card }} />
+                        : <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="person" size={32} color={C.dim} /></View>}
+                      <Text style={{ color: '#fff', fontSize: 12, textAlign: 'center', marginTop: 6 }} numberOfLines={2}>{c.name}</Text>
+                      {!!c.character && <Text style={{ color: C.dim, fontSize: 10, textAlign: 'center' }} numberOfLines={1}>{c.character}</Text>}
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </>
+            )}
 
             {type === 'series' && info && (
               <>
@@ -778,19 +1148,82 @@ function Detail({ x, acc, onClose, openPlayer, prog, fav, toggleFav }) {
   );
 }
 
+// ───────── صفحة الممثل وأعماله ─────────
+function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
+  const [person, setPerson] = useState(null);
+  const [works, setWorks] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (!tmdbKey) { setErr('لعرض أعمال الممثل، أضف مفتاح TMDB المجاني من الإعدادات (زر الترس بالرئيسية).'); return; }
+    (async () => {
+      try {
+        let pid = actor.id;
+        if (!pid) { const s = await tmdb(tmdbKey, '/search/person', `&query=${encodeURIComponent(actor.name)}`); pid = s && s.results && s.results[0] && s.results[0].id; }
+        if (!pid) { setErr('ما لقيت هالممثل.'); return; }
+        const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`), tmdb(tmdbKey, `/person/${pid}/combined_credits`)]);
+        setPerson(p);
+        const seen = new Set();
+        const list = ((cr && cr.cast) || []).filter((w) => w.poster_path && !seen.has(w.id) && seen.add(w.id))
+          .map((w) => {
+            const title = w.title || w.name || '';
+            const local = d.titles.get(norm(title)) || d.titles.get(norm(w.original_title || w.original_name || ''));
+            return { id: w.id, title, year: (w.release_date || w.first_air_date || '').slice(0, 4), poster: tmdbImg(w.poster_path, 'w342'), character: w.character, local, pop: w.popularity || 0 };
+          })
+          .sort((a, b) => (b.local ? 1 : 0) - (a.local ? 1 : 0) || b.pop - a.pop);
+        setWorks(list);
+      } catch (e) { setErr('تعذّر الاتصال بـ TMDB.'); }
+    })();
+  }, []);
+  const colW = (W - 16 * 2 - 12 * 2) / 3;
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <View style={st.header}>
+          <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="chevron-down" size={24} color="#fff" /></TouchableOpacity>
+          <Text style={[st.h2, { flex: 1, marginLeft: 12 }]} numberOfLines={1}>{actor.name}</Text>
+        </View>
+        {!!err && <Text style={{ color: C.dim, textAlign: 'center', padding: 30, lineHeight: 22 }}>{err}</Text>}
+        {!err && !works && <ActivityIndicator color={C.red} style={{ marginTop: 40 }} />}
+        {works && (
+          <FlatList data={works} numColumns={3} keyExtractor={(w) => String(w.id)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+            contentContainerStyle={{ gap: 16, paddingBottom: 60 }}
+            ListHeaderComponent={person ? (
+              <View style={{ flexDirection: 'row', padding: 16 }}>
+                {person.profile_path && <Image source={{ uri: tmdbImg(person.profile_path, 'w185') }} style={{ width: 90, height: 130, borderRadius: 12 }} />}
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={{ color: C.dim }}>{[person.birthday, person.place_of_birth].filter(Boolean).join(' · ')}</Text>
+                  <Text style={{ color: '#ccc', marginTop: 6, lineHeight: 19 }} numberOfLines={6}>{person.biography || ''}</Text>
+                  <Text style={{ color: C.green, marginTop: 8, fontWeight: '700' }}>{works.filter((w) => w.local).length} عمل متوفر عندك</Text>
+                </View>
+              </View>
+            ) : null}
+            renderItem={({ item: w }) => (
+              <TouchableOpacity style={{ width: colW, opacity: w.local ? 1 : 0.45 }} disabled={!w.local} onPress={() => onOpen(w.local)}>
+                <Image source={{ uri: w.poster }} style={{ width: colW, height: colW * 1.48, borderRadius: 12, backgroundColor: C.card }} />
+                {w.local && <View style={[st.statusBadge, { backgroundColor: C.green }]}><Ionicons name="play" size={14} color="#fff" /></View>}
+                <Text style={{ color: '#fff', fontWeight: '600', marginTop: 6 }} numberOfLines={2}>{w.title}</Text>
+                <Text style={{ color: C.dim, fontSize: 12 }}>{[w.year, w.character].filter(Boolean).join(' · ')}</Text>
+              </TouchableOpacity>
+            )} />
+        )}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
 // ───────── الأنماط ─────────
 const st = StyleSheet.create({
   h1: { color: '#fff', fontSize: 30, fontWeight: '900' },
   h2: { color: '#fff', fontSize: 21, fontWeight: '800' },
   h3: { color: '#fff', fontSize: 16, fontWeight: '700' },
   input: { width: '100%', backgroundColor: C.card, color: '#fff', borderRadius: 14, padding: 14, marginBottom: 10, fontSize: 16 },
-  btnRed: { backgroundColor: C.red, borderRadius: 30, paddingVertical: 12, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  btnDark: { backgroundColor: 'rgba(40,44,56,0.9)', borderRadius: 30, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  btnRed: { backgroundColor: C.red, borderRadius: 30, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  btnDark: { backgroundColor: 'rgba(40,44,56,0.9)', borderRadius: 30, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   btnTxt: { color: '#fff', fontWeight: '800', fontSize: 15 },
   iconBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(30,34,44,0.9)', alignItems: 'center', justifyContent: 'center' },
-  accPill: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(30,34,44,0.9)', borderRadius: 24, paddingVertical: 8, paddingHorizontal: 14 },
+  accPill: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(30,34,44,0.9)', borderRadius: 24, paddingVertical: 6, paddingHorizontal: 8 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10 },
-  tabBar: { position: 'absolute', bottom: 28, left: 16, right: 16, flexDirection: 'row', backgroundColor: 'rgba(28,31,40,0.97)', borderRadius: 34, padding: 6, borderWidth: 1, borderColor: '#2a2f3c' },
+  tabBar: { position: 'absolute', bottom: 28, left: 12, right: 12, flexDirection: 'row', backgroundColor: 'rgba(28,31,40,0.97)', borderRadius: 34, padding: 6, borderWidth: 1, borderColor: '#2a2f3c' },
   tab: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 28 },
   tabOn: { backgroundColor: '#0f1117' },
   pill: { backgroundColor: 'rgba(30,34,44,0.85)', borderRadius: 20, paddingVertical: 6, paddingHorizontal: 14 },
@@ -800,6 +1233,9 @@ const st = StyleSheet.create({
   progBg: { height: 4, backgroundColor: '#333', borderRadius: 2, overflow: 'hidden', marginTop: -4 },
   progFg: { height: 4, backgroundColor: C.red },
   rating: { position: 'absolute', top: 6, left: 6, backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 10, paddingHorizontal: 7, paddingVertical: 3 },
+  statusBadge: { position: 'absolute', top: 6, right: 6, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  badge: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.6)', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 1 },
+  badgeTxt: { color: '#fff', fontSize: 11, fontWeight: '800' },
   chip: { backgroundColor: C.card, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 },
   chipOn: { backgroundColor: C.red },
   chRow: { height: ROW_H - 8, marginHorizontal: 16, marginVertical: 4, backgroundColor: C.card, borderRadius: 18, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, borderWidth: 1, borderColor: 'transparent' },
@@ -808,5 +1244,4 @@ const st = StyleSheet.create({
   sheet: { backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: '#232836' },
   sheetTxt: { color: '#fff', fontSize: 16, flex: 1 },
-  playerTop: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', padding: 12 },
 });

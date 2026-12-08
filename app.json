@@ -11,13 +11,43 @@
       "bundleIdentifier": "com.bahaa.iptv",
       "supportsTablet": true,
       "infoPlist": {
-        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true },
-        "UIBackgroundModes": ["audio"],
-        "ITSAppUsesNonExemptEncryption": false
-      }
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "UIBackgroundModes": [
+          "audio"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "لاختيار صورة لملفك الشخصي",
+        "UIRequiresFullScreen": true
+      },
+      "icon": "./icon.png"
     },
     "plugins": [
-      ["react-native-vlc-media-player", { "ios": { "includeVLCKit": false } }]
-    ]
+      [
+        "react-native-vlc-media-player",
+        {
+          "ios": {
+            "includeVLCKit": false
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "لاختيار صورة لملفك الشخصي",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-screen-orientation",
+      "expo-font"
+    ],
+    "icon": "./icon.png",
+    "splash": {
+      "image": "./icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0a0c11"
+    }
   }
 }
