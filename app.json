@@ -19,7 +19,8 @@
         ],
         "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "لاختيار صورة لملفك الشخصي",
-        "UIRequiresFullScreen": true
+        "UIRequiresFullScreen": true,
+        "NSFaceIDUsageDescription": "لفتح ملفك الشخصي بأمان"
       },
       "icon": "./icon.png"
     },
@@ -41,7 +42,13 @@
         }
       ],
       "expo-screen-orientation",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "لفتح ملفك الشخصي بأمان"
+        }
+      ]
     ],
     "icon": "./icon.png",
     "splash": {

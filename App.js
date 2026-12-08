@@ -11,6 +11,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
+import * as LocalAuthentication from 'expo-local-authentication';
 // نستورد المشغّل وحده، لأن باقي المكتبة يحمّل أدوات قديمة تسبب إغلاق التطبيق
 import VLCPlayer from 'react-native-vlc-media-player/VLCPlayer';
 
@@ -105,7 +108,9 @@ class Boundary extends React.Component {
 
 // ───────── التطبيق ─────────
 export default function App() {
-  return <Boundary><Root /></Boundary>;
+  const [rk, setRk] = useState(0);
+  global.__reloadApp = () => setRk((k) => k + 1);
+  return <Boundary><Root key={rk} /></Boundary>;
 }
 
 const Center = ({ children }) => (
@@ -241,6 +246,17 @@ function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
   applyAccent('#e53935');
   const [edit, setEdit] = useState(false);
   const [locked, setLocked] = useState(null);
+  const unlock = async (p, isEdit) => {
+    const go = () => (isEdit ? onEdit(p) : onPick(p));
+    if (p.faceid) {
+      try {
+        const r = await LocalAuthentication.authenticateAsync({ promptMessage: `فتح ${p.name}`, cancelLabel: 'إلغاء', disableDeviceFallback: !!p.pin });
+        if (r.success) return go();
+      } catch (e) {}
+      if (!p.pin) return;
+    }
+    if (p.pin) setLocked({ p, edit: isEdit }); else go();
+  };
   const info = useAccountInfo(accounts);
   const size = (W - 32 * 2 - 24) / 2;
   return (
@@ -256,12 +272,12 @@ function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
         {profiles.map((p) => {
           const acc = accounts.find((a) => a.id === p.accId);
           return (
-            <TouchableOpacity key={p.id} style={{ width: size, alignItems: 'center' }} onPress={() => (edit ? (p.pin ? setLocked({ p, edit: true }) : onEdit(p)) : (p.pin ? setLocked({ p }) : onPick(p)))}>
+            <TouchableOpacity key={p.id} style={{ width: size, alignItems: 'center' }} onPress={() => unlock(p, edit)}>
               <View>
                 <Avatar av={p.avatar} size={size} />
                 {edit && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: size * 0.18, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="pencil" size={36} color="#fff" /></View>}
               </View>
-              <Text style={[st.h3, { marginTop: 8 }]}>{p.kids ? '🧸 ' : ''}{p.pin ? '🔒 ' : ''}{p.name}</Text>
+              <Text style={[st.h3, { marginTop: 8 }]}>{p.kids ? '🧸 ' : ''}{p.pin || p.faceid ? '🔒 ' : ''}{p.name}</Text>
               {acc && <Text style={{ color: C.dim, fontSize: 11, textAlign: 'center', marginTop: 2 }}>{expiryText(info[acc.id])}</Text>}
             </TouchableOpacity>
           );
@@ -287,6 +303,7 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
   const [kids, setKids] = useState(!!init.kids);
   const [pin, setPin] = useState(init.pin || '');
   const [accent, setAccent] = useState(init.accent || ACCENTS[0]);
+  const [faceid, setFaceid] = useState(!!init.faceid);
   const id = init.id || String(Date.now());
   const pickPhoto = async () => {
     try {
@@ -297,7 +314,7 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
   const save = () => {
     if (!name.trim()) return Alert.alert('اكتب اسم الملف');
     if (pin && !/^\d{4}$/.test(pin)) return Alert.alert('الرمز لازم يكون 4 أرقام');
-    onSave({ id, name: name.trim(), avatar, accId, kids, pin, accent });
+    onSave({ id, name: name.trim(), avatar, accId, kids, pin, accent, faceid });
   };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -327,6 +344,10 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
         <View style={[st.sheetRow, { width: '100%', paddingHorizontal: 4 }]}>
           <Text style={st.sheetTxt}>🔒 رمز PIN (اختياري)</Text>
           <TextInput style={[st.input, { width: 110, marginBottom: 0, textAlign: 'center', backgroundColor: C.card2 }]} value={pin} onChangeText={(v) => setPin(v.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" secureTextEntry maxLength={4} placeholder="----" placeholderTextColor={C.dim} />
+        </View>
+        <View style={[st.sheetRow, { width: '100%', paddingHorizontal: 4 }]}>
+          <Text style={st.sheetTxt}>🙂 قفل بـ Face ID</Text>
+          <Switch value={faceid} onValueChange={setFaceid} />
         </View>
         <Text style={[st.h3, { alignSelf: 'flex-start', marginTop: 14, marginBottom: 8 }]}>لون التطبيق</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignSelf: 'flex-start' }}>
@@ -363,18 +384,19 @@ function prepare(lc, ls, vc, vs, sc, ss) {
     .sort((a, b) => (isAr(b.category_name) ? 1 : 0) - (isAr(a.category_name) ? 1 : 0));
   const group = (items) => { const m = {}; items.forEach((i) => { (m[i.category_id] = m[i.category_id] || []).push(i); }); return m; };
   const catNames = (cats) => { const m = {}; arr(cats).forEach((c) => { m[c.category_id] = c.category_name || ''; }); return m; };
-  const mark = (names) => (s) => {
+  const mark = (names, raw) => (s) => {
     const cn = names[s.category_id] || '';
     const ar = isAr(cn) || isAr(s.name) || /[؀-ۿ]/.test(s.name) ? 1 : 0;
-    return { ...s, clean: parseName(s.name).clean, ar, region: isAnime(cn) || isAnime(s.name) ? 'anime' : ar ? 'ar' : 'foreign' };
+    const key = parseName(s.name).clean; // الاسم المنظّف: للبحث والمطابقة بس
+    return { ...s, clean: raw ? (s.name || '').trim() : key, key, cat: cn, ar, region: isAnime(cn) || isAnime(s.name) ? 'anime' : ar ? 'ar' : 'foreign' };
   };
   const arFirst = (l) => l.sort((a, b) => b.ar - a.ar);
   const live = arFirst(arr(ls).filter((s) => !isSep(s.name)).map(mark(catNames(lc))));
-  const movies = arFirst(arr(vs).map(mark(catNames(vc))));
-  const series = arFirst(arr(ss).map(mark(catNames(sc))));
+  const movies = arFirst(arr(vs).map(mark(catNames(vc), true)));
+  const series = arFirst(arr(ss).map(mark(catNames(sc), true)));
   const titles = new Map();
-  movies.forEach((m) => { const k = norm(m.clean); if (k && !titles.has(k)) titles.set(k, { type: 'movie', item: m }); });
-  series.forEach((m) => { const k = norm(m.clean); if (k && !titles.has(k)) titles.set(k, { type: 'series', item: m }); });
+  movies.forEach((m) => { const k = norm(m.key); if (k && !titles.has(k)) titles.set(k, { type: 'movie', item: m }); });
+  series.forEach((m) => { const k = norm(m.key); if (k && !titles.has(k)) titles.set(k, { type: 'series', item: m }); });
   return {
     liveCats: sortCats(lc), live, liveBy: group(live),
     movieCats: sortCats(vc), movies, movieBy: group(movies),
@@ -392,6 +414,15 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [rems, setRems] = usePersist('rem_' + pk, []);
   const [seen, setSeen, seenLoaded] = usePersist('seen_' + pk, {});
   const [statsOpen, setStatsOpen] = useState(false);
+  const [lastCh, setLastCh] = usePersist('lastch_' + pk, null);
+  const [resumeLive, setResumeLive] = usePersist('resumelive_' + pk, false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [quick, setQuick] = useState(null);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const [myRates, setMyRates] = usePersist('myrate_' + pk, {});
+  global.__tmdbKey = tmdbKey; global.__kids = !!profile.kids; global.__quick = setQuick;
+  const setMyRate = (k, v) => setMyRates((m) => ({ ...m, [k]: { ...v, at: Date.now() } }));
+  const startTab = useRef(false);
   const newAlerted = useRef(false);
   const [tab, setTab] = useState('home');
   const [d, setD] = useState(null);
@@ -408,23 +439,71 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [keyDraft, setKeyDraft] = useState(tmdbKey);
   const [omdbDraft, setOmdbDraft] = useState(omdbKey);
 
-  const load = useCallback(async () => {
-    setErr(null); setD(null);
-    try {
-      const [u, ...r] = await Promise.all(['', 'get_live_categories', 'get_live_streams', 'get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series'].map((x) => api(acc, x)));
-      setUi(u && u.user_info);
-      if (profile.kids) {
+  const cacheFile = FileSystem.documentDirectory + 'cache_' + acc.id + '.json';
+  const build = (r) => {
+    if (profile.kids) {
         // وضع الأطفال: نخلي بس فئات الكرتون والعائلة
         const keep = (cats, items) => {
           const ok = new Set((Array.isArray(cats) ? cats : []).filter((c) => KIDS.test(c.category_name || '')).map((c) => c.category_id));
           return [(Array.isArray(cats) ? cats : []).filter((c) => ok.has(c.category_id)), (Array.isArray(items) ? items : []).filter((i) => ok.has(i.category_id))];
         };
         const [lc, ls] = keep(r[0], r[1]); const [vc, vs] = keep(r[2], r[3]); const [sc, ss] = keep(r[4], r[5]);
-        setD(prepare(lc, ls, vc, vs, sc, ss));
-      } else setD(prepare(...r));
-    } catch (e) { setErr(String(e.message || e)); }
+        return prepare(lc, ls, vc, vs, sc, ss);
+    }
+    return prepare(...r);
+  };
+  const load = useCallback(async (force) => {
+    setErr(null);
+    let had = false;
+    // نفتح فوراً من النسخة المحفوظة، وبعدين نحدّث بالخلفية
+    if (!force) {
+      try { const r = JSON.parse(await FileSystem.readAsStringAsync(cacheFile)); if (Array.isArray(r) && r.length === 6) { setD(build(r)); had = true; } } catch (e) {}
+    }
+    if (!had) setD(null);
+    setRefreshing(true);
+    try {
+      const [u, ...r] = await Promise.all(['', 'get_live_categories', 'get_live_streams', 'get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series'].map((x) => api(acc, x)));
+      const info = u && u.user_info;
+      setUi(info);
+      setD(build(r));
+      FileSystem.writeAsStringAsync(cacheFile, JSON.stringify(r)).catch(() => {});
+      // تنبيه قبل انتهاء الاشتراك
+      if (info && info.exp_date && info.exp_date !== 'null') {
+        const days = Math.ceil((+info.exp_date * 1000 - Date.now()) / 86400000);
+        const today = new Date().toISOString().slice(0, 10);
+        const k = 'expwarn_' + acc.id;
+        if (days >= 0 && days <= 7 && (await AsyncStorage.getItem(k)) !== today) {
+          AsyncStorage.setItem(k, today);
+          Alert.alert('⚠️ الاشتراك قرّب يخلص', `باقي ${days} يوم على انتهاء اشتراك ${acc.name}.\n${expiryText(info)}`);
+        }
+      }
+    } catch (e) { if (!had) setErr(String(e.message || e)); }
+    setRefreshing(false);
   }, [acc]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (d && !startTab.current) { startTab.current = true; if (resumeLive && lastCh) setTab('live'); } }, [d, resumeLive, lastCh]);
+
+  const exportBackup = async () => {
+    try {
+      const keys = await AsyncStorage.getAllKeys();
+      const pairs = await AsyncStorage.multiGet(keys);
+      const file = FileSystem.cacheDirectory + `IPTV-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      await FileSystem.writeAsStringAsync(file, JSON.stringify({ app: 'iptv', v: 1, data: pairs }));
+      await Sharing.shareAsync(file, { mimeType: 'application/json', dialogTitle: 'حفظ النسخة الاحتياطية' });
+    } catch (e) { Alert.alert('تعذّر التصدير', String(e.message || e)); }
+  };
+  const importBackup = async () => {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      if (r.canceled || !r.assets || !r.assets[0]) return;
+      const j = JSON.parse(await FileSystem.readAsStringAsync(r.assets[0].uri));
+      if (!j || j.app !== 'iptv' || !Array.isArray(j.data)) throw new Error('الملف مش نسخة احتياطية من التطبيق');
+      Alert.alert('استرجاع النسخة', 'رح تتبدّل كل البيانات الحالية بالنسخة. متأكد؟', [{ text: 'إلغاء' }, { text: 'استرجاع', style: 'destructive', onPress: async () => {
+        await AsyncStorage.clear(); await AsyncStorage.multiSet(j.data.filter((x) => x && x[1] != null));
+        setMenu(false); global.__reloadApp && global.__reloadApp();
+      } }]);
+    } catch (e) { Alert.alert('تعذّر الاستيراد', String(e.message || e)); }
+  };
 
   const toggleFav = (type, id, item) => setFav((p) => {
     const t = { ...(p[type] || {}) };
@@ -492,19 +571,25 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity><TouchableOpacity style={{ marginTop: 14 }} onPress={onSwitch}><Text style={{ color: C.dim }}>تبديل الملف</Text></TouchableOpacity></Center>;
   if (!d) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems };
+  const playerEl = player ? <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} /> : null;
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
-      {tab === 'home' && <Home {...common} profile={profile} onMenu={() => setMenu(true)} />}
-      {tab === 'live' && <Live {...common} recent={recent} setRecent={setRecent} hidden={hidden} setHidden={setHidden} />}
+      {tab === 'home' && <Home {...common} profile={profile} onMenu={() => setMenu(true)} onSearch={() => setTab('search')} stats={stats} />}
+      {tab === 'search' && <SearchScreen {...common} onBack={() => setTab('home')} />}
+      {tab === 'live' && <Live {...common} recent={recent} setRecent={setRecent} hidden={hidden} setHidden={setHidden} initial={resumeLive ? lastCh : null} onChannel={setLastCh} />}
+      {refreshing && <View pointerEvents="none" style={{ position: 'absolute', top: 54, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.7)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, flexDirection: 'row', alignItems: 'center' }}><ActivityIndicator size="small" color="#fff" /><Text style={{ color: '#fff', fontSize: 11, marginLeft: 6 }}>تحديث القوائم…</Text></View>}
       {tab === 'movie' && <Vod {...common} type="movie" />}
       {tab === 'series' && <Vod {...common} type="series" />}
       {tab === 'list' && <MyList {...common} />}
       <TabBar tab={tab} setTab={setTab} />
-      {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} />}
-      {actor && <ActorModal {...common} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); setDetail(x); }} />}
-      {player && <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} />}
+      {/* المشغّل لازم يفتح جوّا صفحة التفاصيل إذا كانت مفتوحة، لأن iOS ما بيعرض نافذتين فوق بعض */}
+      {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} overlay={playerEl} />}
+      {actor && <ActorModal {...common} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => setDetail(x)); }} />}
+      {!detail && playerEl}
+      {quick && <QuickView {...common} x={quick} onClose={() => setQuick(null)} onOpen={(x) => { setQuick(null); later(() => setDetail(x)); }} />}
+      {speedOpen && <SpeedModal acc={acc} d={d} onClose={() => setSpeedOpen(false)} />}
       {statsOpen && <StatsModal stats={stats} onClose={() => setStatsOpen(false)} />}
       <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
         <View style={st.sheetWrap}><View style={st.sheet}>
@@ -522,7 +607,11 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
           </View>
           <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); onSwitch(); }}><Ionicons name="people" size={20} color="#fff" /><Text style={st.sheetTxt}>تبديل الملف الشخصي</Text></TouchableOpacity>
           <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); setStatsOpen(true); }}><Ionicons name="stats-chart" size={20} color="#fff" /><Text style={st.sheetTxt}>إحصائيات المشاهدة</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); load(); }}><Ionicons name="refresh" size={20} color="#fff" /><Text style={st.sheetTxt}>تحديث القوائم</Text></TouchableOpacity>
+          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); exportBackup(); }}><Ionicons name="cloud-upload-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>تصدير نسخة احتياطية</Text></TouchableOpacity>
+          <TouchableOpacity style={st.sheetRow} onPress={importBackup}><Ionicons name="cloud-download-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>استرجاع نسخة احتياطية</Text></TouchableOpacity>
+          <View style={st.sheetRow}><Ionicons name="radio-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>افتح على آخر قناة</Text><Switch value={!!resumeLive} onValueChange={setResumeLive} /></View>
+          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); later(() => setSpeedOpen(true)); }}><Ionicons name="speedometer-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>فحص سرعة السيرفر</Text></TouchableOpacity>
+          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); load(true); }}><Ionicons name="refresh" size={20} color="#fff" /><Text style={st.sheetTxt}>تحديث القوائم</Text></TouchableOpacity>
           <Text style={[st.h3, { marginTop: 14 }]}>مفتاح TMDB (لصور الممثلين وأعمالهم)</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
             <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="API Key" placeholderTextColor={C.dim} value={keyDraft} onChangeText={setKeyDraft} autoCapitalize="none" autoCorrect={false} />
@@ -609,6 +698,17 @@ const UA = 'VLC/3.0.20 LibVLC/3.0.20';
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SLEEPS = [[0, 'إيقاف'], [15, '15 دقيقة'], [30, '30 دقيقة'], [60, 'ساعة'], [-1, 'نهاية الحلقة']];
+const ASPECTS = [['contain', 'المقاس الأصلي'], ['cover', 'ملء الشاشة'], ['fill', 'تمديد'], ['16:9', '16:9'], ['4:3', '4:3'], ['21:9', '21:9']];
+const SUB_SIZES = [['S', 'صغير', 70], ['M', 'وسط', 100], ['L', 'كبير', 140], ['XL', 'كبير جداً', 180]];
+const SUB_COLORS = [['#ffffff', 16777215], ['#ffeb3b', 16771899], ['#00e5ff', 58879], ['#76ff03', 7798531]];
+const SUB_BG = [['none', 'بدون', 0], ['light', 'خفيفة', 110], ['dark', 'غامقة', 220]];
+const DEF_SUB = { size: 'M', color: '#ffffff', bg: 'none' };
+const subOpts = (ss) => {
+  const sz = (SUB_SIZES.find((x) => x[0] === ss.size) || SUB_SIZES[1])[2];
+  const col = (SUB_COLORS.find((x) => x[0] === ss.color) || SUB_COLORS[0])[1];
+  const bg = (SUB_BG.find((x) => x[0] === ss.bg) || SUB_BG[0])[2];
+  return [`--sub-text-scale=${sz}`, `--freetype-color=${col}`, `--freetype-background-opacity=${bg}`, '--freetype-background-color=0', '--freetype-outline-thickness=4'];
+};
 
 function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, title, tech, kind, subKey, muted, compact }) {
   const ref = useRef(null);
@@ -632,6 +732,12 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
   const [hint, setHint] = useState('');
   const [skipped, setSkipped] = useState(false);
   const [nextOff, setNextOff] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [aspect, setAspect] = useState('contain');
+  const [subStyle, setSubStyle] = useState(null);
+  const [net, setNet] = useState('good');
+  const lastAdv = useRef({ t: -1, at: Date.now(), stalls: [] , stalled: false });
+  const resumeAt = useRef(resume);
   const tries = useRef(0);
   const resumed = useRef(false);
   const hideT = useRef(null);
@@ -643,6 +749,24 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
   const poke = () => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 4000); };
   useEffect(() => { poke(); return () => { clearTimeout(hideT.current); clearTimeout(hintT.current); }; }, []);
   const seekTo = (sec) => { if (dur > 0 && ref.current) { ref.current.seek(Math.max(0, Math.min(0.999, sec / dur))); setT(sec); } };
+
+  useEffect(() => { AsyncStorage.getItem('subStyle').then((v) => setSubStyle(v ? { ...DEF_SUB, ...JSON.parse(v) } : DEF_SUB)).catch(() => setSubStyle(DEF_SUB)); }, []);
+  const changeSub = (patch) => {
+    const ns = { ...subStyle, ...patch };
+    setSubStyle(ns); AsyncStorage.setItem('subStyle', JSON.stringify(ns)).catch(() => {});
+    resumeAt.current = t; resumed.current = false; setKey((k) => k + 1); // نعيد تشغيل المشغّل بالإعدادات الجديدة من نفس النقطة
+  };
+  // مؤشر جودة الشبكة: نراقب إذا الفيديو بيعلّق
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const L = lastAdv.current; const now = Date.now();
+      if (!started || paused) return;
+      if (now - L.at > 1600 && !L.stalled) { L.stalled = true; L.stalls.push(now); }
+      L.stalls = L.stalls.filter((x) => now - x < 60000);
+      setNet(L.stalled || L.stalls.length >= 3 ? 'bad' : L.stalls.length >= 1 ? 'ok' : 'good');
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [started, paused]);
 
   // مؤقت النوم
   useEffect(() => {
@@ -708,10 +832,11 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
 
   return (
     <View style={[{ backgroundColor: '#000' }, style]} onLayout={(e) => { boxW.current = e.nativeEvent.layout.width; }}>
-      <VLCPlayer
-        key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay resizeMode="contain" rate={rate} muted={!!muted}
+      {subStyle && <VLCPlayer
+        key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay rate={rate} muted={!!muted}
+        resizeMode={aspect.includes(':') ? 'contain' : aspect} videoAspectRatio={aspect.includes(':') ? aspect : undefined}
         textTrack={textTrack} audioTrack={audioTrack} subtitleUri={subUri}
-        source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect'] }}
+        source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect', ...subOpts(subStyle)] }}
         onLoad={(e) => {
           setVinfo(e);
           if (subKey) AsyncStorage.getItem('sub_' + subKey).then((name) => {
@@ -723,8 +848,9 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
         }}
         onProgress={(e) => {
           const ct = (e.currentTime || 0) / 1000, dd = (e.duration || 0) / 1000;
+          if (ct !== lastAdv.current.t) { lastAdv.current.t = ct; lastAdv.current.at = Date.now(); lastAdv.current.stalled = false; }
           setT(ct); setDur(dd); if (!started) setStarted(true); setErr(''); tries.current = 0;
-          if (!resumed.current && resume > 5 && dd > 0) { resumed.current = true; ref.current && ref.current.seek(resume / dd); }
+          if (!resumed.current && resumeAt.current > 5 && dd > 0) { resumed.current = true; ref.current && ref.current.seek(resumeAt.current / dd); }
           onTime && onTime(ct, dd);
         }}
         onPlaying={() => { setStarted(true); setErr(''); }}
@@ -736,8 +862,19 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
           if (tries.current < 4) { tries.current++; setErr(`إعادة الاتصال… (${tries.current})`); setTimeout(() => setKey((k) => k + 1), 1500); }
           else setErr('تعذّر التشغيل. تأكد من الاشتراك أو جرّب لاحقاً.');
         }}
-      />
-      <View style={StyleSheet.absoluteFill} {...pan.panHandlers} />
+      />}
+      {!locked && <View style={StyleSheet.absoluteFill} {...pan.panHandlers} />}
+      {locked && (
+        <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={() => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 2500); }}>
+          {show && (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 40 }}>
+              <TouchableOpacity style={[st.btnDark, { borderWidth: 1, borderColor: '#fff' }]} onPress={() => { setLocked(false); poke(); }}>
+                <Ionicons name="lock-open" size={18} color="#fff" /><Text style={st.btnTxt}> فتح القفل</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </TouchableOpacity>
+      )}
 
       {(!started || err) ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
@@ -751,7 +888,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
         </View>
       )}
 
-      {show && (
+      {show && !locked && (
         <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.38)' }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: full ? 18 : 8, paddingHorizontal: full ? 40 : 8 }}>
             {full && <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>}
@@ -763,6 +900,12 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
                 </View>
               )}
             </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 8 }} pointerEvents="none">
+              <Ionicons name="cellular" size={16} color={net === 'good' ? C.green : net === 'ok' ? C.gold : C.red} />
+              {!compact && <Text style={{ color: '#fff', fontSize: 11, marginLeft: 4 }}>{net === 'good' ? 'ممتاز' : net === 'ok' ? 'متوسط' : 'ضعيف'}</Text>}
+            </View>
+            {!compact && <TouchableOpacity onPress={() => { const i = ASPECTS.findIndex((a) => a[0] === aspect); const n = ASPECTS[(i + 1) % ASPECTS.length]; setAspect(n[0]); flash(n[1]); poke(); }} style={[st.iconBtn, { marginRight: 8 }]}><Ionicons name="scan-outline" size={20} color="#fff" /></TouchableOpacity>}
+            {!compact && <TouchableOpacity onPress={() => { setLocked(true); setShow(false); flash('🔒 الشاشة مقفلة'); }} style={[st.iconBtn, { marginRight: 8 }]}><Ionicons name="lock-closed-outline" size={20} color="#fff" /></TouchableOpacity>}
             {!compact && <TouchableOpacity onPress={() => { setSheet(true); poke(); }} style={st.iconBtn}><Ionicons name="options" size={20} color="#fff" /></TouchableOpacity>}
           </View>
           <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 50 }}>
@@ -821,6 +964,26 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
                 <TextInput style={[st.input, { flex: 1, marginBottom: 0, backgroundColor: C.card2 }]} placeholder="أو الصق رابط ملف ترجمة" placeholderTextColor={C.dim} value={subLink} onChangeText={setSubLink} autoCapitalize="none" autoCorrect={false} />
                 <TouchableOpacity style={st.btnRed} onPress={() => { if (subLink.trim()) { setSubUri(subLink.trim()); setSheet(false); } }}><Text style={st.btnTxt}>إضافة</Text></TouchableOpacity>
+              </View>
+              {subStyle && (
+                <>
+                  <Text style={[st.h3, { marginTop: 14 }]}>شكل الترجمة</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                    {SUB_SIZES.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, subStyle.size === k && st.chipOn]} onPress={() => changeSub({ size: k })}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>)}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 12, marginTop: 10, alignItems: 'center' }}>
+                    <Text style={{ color: C.dim }}>اللون:</Text>
+                    {SUB_COLORS.map(([c]) => <TouchableOpacity key={c} onPress={() => changeSub({ color: c })} style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: c, borderWidth: subStyle.color === c ? 3 : 0, borderColor: C.red }} />)}
+                  </View>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, alignItems: 'center' }}>
+                    <Text style={{ color: C.dim }}>الخلفية:</Text>
+                    {SUB_BG.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, subStyle.bg === k && st.chipOn]} onPress={() => changeSub({ bg: k })}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>)}
+                  </View>
+                </>
+              )}
+              <Text style={[st.h2, { marginTop: 16 }]}>حجم الصورة</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 }}>
+                {ASPECTS.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, aspect === k && st.chipOn]} onPress={() => setAspect(k)}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>)}
               </View>
               {((vinfo && vinfo.audioTracks) || []).length > 1 && (
                 <>
@@ -905,10 +1068,27 @@ const matchLocal = (d, list) => {
   return out;
 };
 
-function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdbKey }) {
+function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdbKey, onSearch, stats }) {
   const hero = d.movieRecent.slice(0, 10);
   const [trending, setTrending] = useState([]);
   const [because, setBecause] = useState(null);
+  const [mood, setMood] = useState(null);
+  const [moodList, setMoodList] = useState([]);
+  const pickRandom = () => {
+    const reg = Object.entries((stats && stats.region) || {}).filter(([k]) => k !== 'live').sort((a, b) => b[1] - a[1])[0];
+    const pool0 = [...d.movies, ...d.series].filter((x) => parseFloat(x.rating) >= 6.5);
+    const pool = (reg ? pool0.filter((x) => x.region === reg[0]) : pool0);
+    const list = pool.length > 20 ? pool : pool0.length ? pool0 : [...d.movies];
+    const x = list[Math.floor(Math.random() * list.length)];
+    if (x) openDetail({ type: x.series_id ? 'series' : 'movie', item: x });
+  };
+  const pickMood = (g) => {
+    if (mood === g) { setMood(null); setMoodList([]); return; }
+    setMood(g); setMoodList([]);
+    if (!tmdbKey) return;
+    Promise.all([1, 2, 3, 4, 5, 6].map((pg) => tmdb(tmdbKey, '/discover/movie', `&with_genres=${g}&sort_by=popularity.desc&vote_count.gte=200&page=${pg}`).catch(() => ({}))))
+      .then((rs) => setMoodList(matchLocal(d, rs.flatMap((r) => (r && r.results) || [])))).catch(() => {});
+  };
   useEffect(() => {
     if (!tmdbKey) return;
     Promise.all([1, 2, 3, 4, 5].map((pg) => tmdb(tmdbKey, '/trending/all/week', `&page=${pg}`).catch(() => ({}))))
@@ -916,7 +1096,7 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
     const lastBase = Object.values(prog).sort((a, b) => b.t - a.t).map((v) => v.meta && v.meta.base).find(Boolean);
     if (lastBase) {
       const kind = lastBase.type === 'movie' ? 'movie' : 'tv';
-      tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent(lastBase.title.replace(/\(.*?\)/g, '').trim())}`).then((r) => {
+      tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent((lastBase.q || lastBase.title).replace(/\(.*?\)/g, '').trim())}`).then((r) => {
         const tid = r && r.results && r.results[0] && r.results[0].id;
         if (!tid) return;
         return Promise.all([1, 2].map((pg) => tmdb(tmdbKey, `/${kind}/${tid}/recommendations`, `&page=${pg}`).catch(() => ({})))).then((rs) => {
@@ -973,7 +1153,10 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
               <Text style={[st.h3, { marginLeft: 8 }]}>{profile.name}</Text>
               <View style={{ backgroundColor: C.red, borderRadius: 12, marginLeft: 8, padding: 2 }}><Ionicons name="chevron-down" size={16} color="#fff" /></View>
             </TouchableOpacity>
-            <TouchableOpacity style={st.iconBtn} onPress={onMenu}><Ionicons name="settings-outline" size={22} color="#fff" /></TouchableOpacity>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity style={st.iconBtn} onPress={onSearch}><Ionicons name="search" size={22} color="#fff" /></TouchableOpacity>
+              <TouchableOpacity style={st.iconBtn} onPress={onMenu}><Ionicons name="settings-outline" size={22} color="#fff" /></TouchableOpacity>
+            </View>
           </View>
         </SafeAreaView>
         <View style={st.dots}>{hero.map((_, i) => <View key={i} style={[st.dot, i === idx && st.dotOn]} />)}</View>
@@ -1001,6 +1184,16 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
           )} />
       </Row>}
 
+      <Row title="مش عارف شو تحضر؟">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}>
+          <TouchableOpacity style={[st.chip, { backgroundColor: C.red }]} onPress={pickRandom}><Text style={{ color: '#fff', fontWeight: '800' }}>🎲 اختارلي عشوائي</Text></TouchableOpacity>
+          {MOODS.map(([l, g]) => <TouchableOpacity key={g} style={[st.chip, mood === g && { borderWidth: 2, borderColor: C.red }]} onPress={() => pickMood(g)}><Text style={{ color: '#fff', fontWeight: '600' }}>{l}</Text></TouchableOpacity>)}
+        </ScrollView>
+        {mood && (moodList.length ? (
+          <FlatList horizontal data={moodList.slice(0, 30)} keyExtractor={(x) => x.type + idOf(x.type, x.item)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12, paddingTop: 12 }}
+            renderItem={({ item: x }) => <Poster item={x.item} type={x.type} onPress={() => openDetail(x)} />} />
+        ) : <ActivityIndicator color={C.red} style={{ marginTop: 12 }} />)}
+      </Row>
       {trending.length > 0 && <Row title="🔥 رائج هالأسبوع">
         <FlatList horizontal data={trending.slice(0, 30)} keyExtractor={(x) => x.type + idOf(x.type, x.item)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
           renderItem={({ item: x, index }) => <Poster item={x.item} type={x.type} onPress={() => openDetail(x)} badge={<View style={[st.statusBadge, { backgroundColor: C.red, width: 30 }]}><Text style={{ color: '#fff', fontWeight: '900', fontSize: 12 }}>{index + 1}</Text></View>} />} />
@@ -1044,11 +1237,16 @@ const imgOf = (type, x) => (type === 'movie' ? x.stream_icon : x.cover);
 
 function Poster({ item, type, onPress, w = 130, badge }) {
   const r = parseFloat(item.rating);
+  const age = useAge(type, item);
+  if (global.__kids && isAdult(age)) return (
+    <View style={{ width: w, height: w * 1.48, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 28 }}>🔞</Text><Text style={{ color: C.dim, fontSize: 11 }}>غير مناسب</Text></View>
+  );
   return (
-    <TouchableOpacity style={{ width: w }} onPress={onPress}>
+    <TouchableOpacity style={{ width: w }} onPress={onPress} onLongPress={() => global.__quick && global.__quick({ type, item })} delayLongPress={350}>
       <View>
         <Image source={{ uri: imgOf(type, item) }} style={{ width: w, height: w * 1.48, borderRadius: 12, backgroundColor: C.card }} />
         {r > 0 && <View style={st.rating}><Text style={{ color: C.gold, fontWeight: '800', fontSize: 12 }}>★ {r.toFixed(1)}</Text></View>}
+        {!!age && <View style={{ position: 'absolute', bottom: 6, right: 6, backgroundColor: isAdult(age) ? '#b71c1c' : 'rgba(0,0,0,0.75)', borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 }}><Text style={{ color: '#fff', fontSize: 10, fontWeight: '900' }}>{age}</Text></View>}
         {badge}
       </View>
       <Text style={{ color: '#fff', fontWeight: '600', marginTop: 6 }} numberOfLines={2}>{item.clean}</Text>
@@ -1069,6 +1267,7 @@ const PosterRow = ({ title, items, type, onOpen, onAll }) => (
 const ROW_H = 76;
 // ───────── الأرشيف (Catch-up) ودليل البرامج ─────────
 const pad = (n) => String(n).padStart(2, '0');
+const later = (fn) => setTimeout(fn, 500); // نستنّى النافذة تتسكّر قبل ما نفتح وحدة جديدة
 const tsUrl = (a, id, startTs, endTs) => {
   const dt = new Date(startTs * 1000);
   const start = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}:${pad(dt.getHours())}-${pad(dt.getMinutes())}`;
@@ -1191,7 +1390,7 @@ function GuideModal({ acc, channels, onPlay, rems, setRems, onClose }) {
   );
 }
 
-function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, openPlayer, rems, setRems }) {
+function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, openPlayer, rems, setRems, initial, onChannel }) {
   const [cat, setCat] = useState(null);
   const [split, setSplit] = useState(false);
   const [cur2, setCur2] = useState(null);
@@ -1208,7 +1407,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 
   const list = useMemo(() => {
     let l;
-    if (cat === null && !q) return null;
+    if ((cat === null || cat === 'sports') && !q) return null;
     if (cat === null) l = d.live;
     else if (cat === 'fav') l = Object.values(fav.live || {});
     else if (cat === 'recent') l = recent;
@@ -1220,15 +1419,17 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 
   const select = (ch) => {
     if (split && cur && ch.stream_id !== cur.stream_id) { setCur2(ch); setRecent((p) => [ch, ...p.filter((x) => x.stream_id !== ch.stream_id)].slice(0, 20)); return; }
-    setCur(ch); setEpg(null);
+    setCur(ch); setEpg(null); onChannel && onChannel(ch);
     setRecent((p) => [ch, ...p.filter((x) => x.stream_id !== ch.stream_id)].slice(0, 20));
     api(acc, 'get_short_epg', `&stream_id=${ch.stream_id}&limit=2`)
       .then((r) => setEpg((r.epg_listings || []).map((e) => ({ title: b64(e.title), start: +e.start_timestamp, end: +e.stop_timestamp }))))
       .catch(() => setEpg([]));
   };
-  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً' };
+  useEffect(() => { if (initial) { const ch = d.live.find((x) => x.stream_id === initial.stream_id); if (ch) select(ch); } }, []);
+  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً', sports: '⚽ المباريات الآن' };
   const catLabel = special[cat] || (() => { const c = d.liveCats.find((x) => x.category_id === cat); return c ? `${flag(c.code)} ${c.clean}`.trim() : ''; })();
   const catRows = [
+    { id: 'sports', label: '⚽ المباريات الآن', n: '' },
     { id: 'fav', label: special.fav, n: Object.keys(fav.live || {}).length },
     { id: 'recent', label: special.recent, n: recent.length },
     { id: 'all', label: special.all, n: d.live.length },
@@ -1287,7 +1488,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         </View>
       )}
 
-      {list === null ? (
+      {cat === 'sports' && !q ? <SportsView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : list === null ? (
         <FlatList
           data={catRows} keyExtractor={(r) => 'c' + r.id}
           contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
@@ -1326,8 +1527,8 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         />
       )}
 
-      {guide && list && <GuideModal acc={acc} channels={list} rems={rems} setRems={setRems} onClose={() => setGuide(false)} onPlay={(p) => { setGuide(false); openPlayer(p); }} />}
-      {archive && <ArchiveModal acc={acc} ch={archive} onClose={() => setArchive(null)} onPlay={(p) => { setArchive(null); setCur(null); openPlayer(p); }} />}
+      {guide && list && <GuideModal acc={acc} channels={list} rems={rems} setRems={setRems} onClose={() => setGuide(false)} onPlay={(p) => { setGuide(false); later(() => openPlayer(p)); }} />}
+      {archive && <ArchiveModal acc={acc} ch={archive} onClose={() => setArchive(null)} onPlay={(p) => { setArchive(null); setCur(null); later(() => openPlayer(p)); }} />}
       <Modal visible={manage} animationType="slide" onRequestClose={() => setManage(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}>
@@ -1356,7 +1557,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 }
 
 // ───────── الأفلام والمسلسلات ─────────
-function Vod({ d, type, fav, openDetail }) {
+function Vod({ d, type, fav, openDetail, tmdbKey }) {
   const items = type === 'movie' ? d.movies : d.series;
   const cats = type === 'movie' ? d.movieCats : d.seriesCats;
   const by = type === 'movie' ? d.movieBy : d.seriesBy;
@@ -1366,28 +1567,45 @@ function Vod({ d, type, fav, openDetail }) {
   const [pick, setPick] = useState(false);
   const [q, setQ] = useState('');
   const [searching, setSearching] = useState(false);
+  const [filt, setFilt] = useState(NOFILTER);
+  const [filtOpen, setFiltOpen] = useState(false);
+  const [awards, setAwards] = useState([]);
+  useEffect(() => {
+    if (!tmdbKey) return;
+    const kind = type === 'movie' ? 'movie' : 'tv';
+    const jobs = [Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((pg) => tmdb(tmdbKey, `/${kind}/top_rated`, `&page=${pg}`).catch(() => ({})))).then((rs) => ({ title: type === 'movie' ? '🏆 الأعلى تقييماً بالعالم' : '🏆 أفضل المسلسلات تقييماً', items: matchLocal(d, rs.flatMap((r) => (r && r.results) || [])) }))];
+    if (type === 'movie') jobs.push(tmdb(tmdbKey, '/list/28').then((r) => ({ title: '🏅 أوسكار أفضل فيلم', items: matchLocal(d, (r && r.items) || []) })).catch(() => ({ items: [] })));
+    Promise.all(jobs).then((rs) => setAwards(rs.filter((r) => r.items && r.items.length))).catch(() => {});
+  }, [type]);
 
   const grid = useMemo(() => {
-    if (q) { const s = q.toLowerCase(); return items.filter((x) => x.name.toLowerCase().includes(s)).slice(0, 200); }
-    if (cat === 'fav') return favs;
-    if (cat) return by[cat] || [];
-    return null;
-  }, [q, cat, items, fav]);
+    let base;
+    if (q) { const s = q.toLowerCase(); base = items.filter((x) => x.name.toLowerCase().includes(s)).slice(0, 200); }
+    else if (cat === 'fav') base = favs;
+    else if (cat) base = by[cat] || [];
+    else if (filterActive(filt)) base = items;
+    else return null;
+    return filterActive(filt) ? applyFilter(base, filt).slice(0, 600) : base;
+  }, [q, cat, items, fav, filt]);
 
   const rows = useMemo(() => [
     ...(favs.length ? [{ id: 'fav', title: 'قائمتي', items: favs }] : []),
     { id: 'recent', title: 'أُضيف حديثاً', items: recentItems },
+    ...awards.map((a, k) => ({ id: 'aw' + k, title: a.title, items: a.items.map((x) => x.item), noAll: true })),
     ...cats.map((c) => ({ id: c.category_id, title: `${flag(c.code)} ${c.clean}`.trim(), items: by[c.category_id] || [] })).filter((r) => r.items.length),
-  ], [cats, by, fav]);
+  ], [cats, by, fav, awards]);
 
-  const catName = cat === 'fav' ? 'قائمتي' : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات';
+  const catName = (cat === 'fav' ? 'قائمتي' : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات') + (filterActive(filt) ? ` · ${grid ? grid.length : 0} نتيجة` : '');
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
       <View style={st.header}>
         <Text style={st.h1}>{type === 'movie' ? 'أفلام' : 'مسلسلات'}</Text>
-        <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <TouchableOpacity style={[st.iconBtn, filterActive(filt) && { backgroundColor: C.red }]} onPress={() => setFiltOpen(true)}><Ionicons name="funnel-outline" size={20} color="#fff" /></TouchableOpacity>
+          <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
+        </View>
       </View>
       {searching && <TextInput style={[st.input, { marginHorizontal: 16, width: undefined }]} placeholder="ابحث…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
       <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginBottom: 6 }} onPress={() => setPick(true)}>
@@ -1404,9 +1622,10 @@ function Vod({ d, type, fav, openDetail }) {
           renderItem={({ item }) => <Poster item={item} type={type} w={colW} onPress={() => openDetail({ type, item })} />} />
       ) : (
         <FlatList key="rows" data={rows} keyExtractor={(r) => String(r.id)} initialNumToRender={3} windowSize={5} contentContainerStyle={{ paddingBottom: 120 }}
-          renderItem={({ item: r }) => <PosterRow title={r.title} items={r.items} type={type} onOpen={openDetail} onAll={() => setCat(r.id === 'recent' ? null : r.id)} />} />
+          renderItem={({ item: r }) => <PosterRow title={r.title} items={r.items} type={type} onOpen={openDetail} onAll={r.noAll ? null : () => setCat(r.id === 'recent' ? null : r.id)} />} />
       )}
 
+      {filtOpen && <FilterModal value={filt} onChange={setFilt} onClose={() => setFiltOpen(false)} />}
       <Modal visible={pick} animationType="slide" onRequestClose={() => setPick(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}><Text style={st.h2}>اختر الفئة</Text><TouchableOpacity style={st.btnRed} onPress={() => setPick(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity></View>
@@ -1434,7 +1653,7 @@ function Chips({ value, onChange, options }) {
   );
 }
 
-function MyList({ fav, setStatus, toggleFav, openDetail, newEps }) {
+function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates }) {
   const [type, setType] = useState('all');
   const [region, setRegion] = useState('all');
   const [status, setStatusF] = useState('all');
@@ -1450,9 +1669,10 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps }) {
       name: (a, b) => (a.item.clean || '').localeCompare(b.item.clean || ''),
       rating: (a, b) => (parseFloat(b.item.rating) || 0) - (parseFloat(a.item.rating) || 0),
       year: (a, b) => (+yearOf(b.item) || 0) - (+yearOf(a.item) || 0),
+      mine: (a, b) => ((((myRates || {})[b.type + b.id]) || {}).stars || 0) - ((((myRates || {})[a.type + a.id]) || {}).stars || 0),
     };
     return [...l].sort(by[sort]);
-  }, [all, type, region, status, sort]);
+  }, [all, type, region, status, sort, myRates]);
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
@@ -1461,13 +1681,14 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps }) {
       <Chips value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />
       <Chips value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />
       <Chips value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />
-      <Chips value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['year', '📅 السنة']]} />
+      <Chips value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />
       <FlatList key="mylist" data={list} numColumns={3} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
         contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 10 }}
         ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>قائمتك فاضية. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
         renderItem={({ item: x }) => (
           <Poster item={x.item} type={x.type} w={colW} onPress={() => openDetail({ type: x.type, item: x.item })}
             badge={<>
+              {!!(((myRates || {})[x.type + x.id]) || {}).stars && <View style={{ position: 'absolute', bottom: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.75)', borderRadius: 6, paddingHorizontal: 5 }}><Text style={{ color: C.gold, fontSize: 11 }}>{'★'.repeat(myRates[x.type + x.id].stars)}</Text></View>}
               {x.type === 'series' && newEps && newEps.has(x.id) && <View style={{ position: 'absolute', bottom: 6, left: 6, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>حلقة جديدة</Text></View>}
               <TouchableOpacity style={[st.statusBadge, { backgroundColor: x.status === 'watched' ? C.green : 'rgba(0,0,0,0.75)' }]}
                 onPress={() => setStatus(x.type, x.id, x.item, x.status === 'watched' ? 'later' : 'watched')}
@@ -1477,6 +1698,298 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps }) {
             </>} />
         )} />
     </SafeAreaView>
+  );
+}
+
+// ───────── التصنيف العمري (من TMDB، مع ذاكرة) ─────────
+const AGE = new Map();
+let ageQ = []; let ageActive = 0; let ageSaveT = null;
+function pumpAge() {
+  while (ageActive < 4 && ageQ.length) {
+    const [fn, res] = ageQ.shift(); ageActive++;
+    fn().then(res, () => res(null)).finally(() => { ageActive--; pumpAge(); });
+  }
+}
+const queueAge = (fn) => new Promise((res) => { ageQ.push([fn, res]); pumpAge(); });
+const saveAge = () => { clearTimeout(ageSaveT); ageSaveT = setTimeout(() => AsyncStorage.setItem('ageCache', JSON.stringify([...AGE].slice(-6000))).catch(() => {}), 3000); };
+AsyncStorage.getItem('ageCache').then((v) => { if (v) JSON.parse(v).forEach(([k, x]) => AGE.set(k, x)); }).catch(() => {});
+const CERT = { G: '+0', PG: '+7', 'PG-13': '+13', R: '+17', 'NC-17': '+18', 'TV-Y': '+0', 'TV-G': '+0', 'TV-Y7': '+7', 'TV-PG': '+10', 'TV-14': '+14', 'TV-MA': '+18' };
+const certLabel = (c) => { if (!c) return ''; if (CERT[c]) return CERT[c]; const n = parseInt(c, 10); return isNaN(n) ? '' : `+${n}`; };
+async function fetchAge(key, type, item) {
+  const kind = type === 'movie' ? 'movie' : 'tv';
+  let tid = item.tmdb || item.tmdb_id;
+  if (!tid) {
+    const y = yearOf(item);
+    const s = await tmdb(key, `/search/${kind}`, `&query=${encodeURIComponent((item.key || item.clean || '').replace(/\(.*?\)/g, '').trim())}${y ? (kind === 'movie' ? '&year=' : '&first_air_date_year=') + y : ''}`);
+    tid = s && s.results && s.results[0] && s.results[0].id;
+  }
+  if (!tid) return '';
+  if (kind === 'movie') {
+    const r = await tmdb(key, `/movie/${tid}/release_dates`);
+    const res = (r && r.results) || [];
+    const pick = (c) => { const x = res.find((z) => z.iso_3166_1 === c); return x && (x.release_dates.find((z) => z.certification) || {}).certification; };
+    return certLabel(pick('US') || pick('GB') || pick('DE') || (res.map((z) => (z.release_dates.find((q) => q.certification) || {}).certification).find(Boolean)));
+  }
+  const r = await tmdb(key, `/tv/${tid}/content_ratings`);
+  const res = (r && r.results) || [];
+  return certLabel(((res.find((z) => z.iso_3166_1 === 'US') || res[0]) || {}).rating);
+}
+function useAge(type, item) {
+  const k = type + idOf(type, item);
+  const [v, setV] = useState(AGE.get(k));
+  useEffect(() => {
+    const key = global.__tmdbKey;
+    if (!key || AGE.has(k)) { setV(AGE.get(k)); return; }
+    let alive = true;
+    queueAge(() => fetchAge(key, type, item)).then((r) => { AGE.set(k, r || ''); saveAge(); if (alive) setV(r || ''); });
+    return () => { alive = false; };
+  }, [k]);
+  return v;
+}
+const isAdult = (a) => a === '+17' || a === '+18';
+
+// ───────── أنواع الأفلام (للفلترة) والمزاج ─────────
+const GENRES = [
+  ['action', 'أكشن', /action|أكشن|اكشن|حركة|adventure|مغامر/i], ['comedy', 'كوميدي', /comedy|كوميدي|كوميديا|ضحك/i],
+  ['horror', 'رعب', /horror|رعب/i], ['drama', 'دراما', /drama|دراما/i], ['romance', 'رومانسي', /roman|رومانس/i],
+  ['scifi', 'خيال علمي', /sci-?fi|science|fantasy|خيال/i], ['crime', 'جريمة وإثارة', /crime|thriller|جريمة|إثارة|اثارة|بوليس/i],
+  ['doc', 'وثائقي', /document|وثائقي/i], ['anim', 'أنيميشن', /anim|كرتون|انمي|أنمي/i], ['family', 'عائلي', /family|عائل|kids|أطفال/i],
+];
+const MOODS = [['😂 مضحك', 35], ['😱 مخيف', 27], ['❤️ رومانسي', 10749], ['💥 أكشن', 28], ['🚀 خيال', 878], ['🎭 دراما', 18], ['👨‍👩‍👧 عائلي', 10751], ['🕵️ غموض', 9648]];
+const SPORT = /sport|رياض|bein|ssc|ad sport|abu dhabi sport|espn|dazn|alkass|الكأس|arena|eurosport|nba|nfl|\bf1\b|tnt sport|premier|laliga|ملاعب|كورة|football/i;
+const isMatch = (t = '') => /\s(vs\.?|v|x|×|ضد|-|–)\s/i.test(t) && !/news|أخبار|اخبار/i.test(t);
+
+// ───────── معاينة سريعة بالضغط المطوّل ─────────
+function QuickView({ x, acc, fav, toggleFav, onClose, onOpen }) {
+  const { type, item } = x;
+  const [info, setInfo] = useState(null);
+  const id = idOf(type, item);
+  useEffect(() => {
+    api(acc, type === 'movie' ? 'get_vod_info' : 'get_series_info', type === 'movie' ? `&vod_id=${id}` : `&series_id=${id}`).then((r) => setInfo((r && r.info) || {})).catch(() => setInfo({}));
+  }, []);
+  const i = info || {};
+  const bd = (Array.isArray(i.backdrop_path) ? i.backdrop_path[0] : i.backdrop_path) || i.cover_big || imgOf(type, item);
+  const inList = !!(fav[type] || {})[id];
+  const age = useAge(type, item);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity activeOpacity={1} onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 }}>
+        <TouchableOpacity activeOpacity={1} style={{ backgroundColor: C.card, borderRadius: 20, overflow: 'hidden' }}>
+          <Image source={{ uri: bd }} style={{ width: '100%', height: 190, backgroundColor: C.card2 }} />
+          <View style={{ padding: 16 }}>
+            <Text style={st.h2} numberOfLines={2}>{item.clean}</Text>
+            <Text style={{ color: C.dim, marginTop: 4 }}>{[yearOf(item), i.genre, item.rating ? `★ ${(+item.rating).toFixed(1)}` : '', age].filter(Boolean).join(' · ')}</Text>
+            {!info ? <ActivityIndicator color={C.red} style={{ marginVertical: 14 }} /> : <Text style={{ color: '#ccc', marginTop: 10, lineHeight: 20 }} numberOfLines={6}>{i.plot || i.description || 'لا يوجد وصف.'}</Text>}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity style={[st.btnRed, { flex: 1 }]} onPress={() => onOpen({ type, item, autoplay: type === 'movie' })}><Ionicons name="play" size={18} color="#fff" /><Text style={st.btnTxt}> {type === 'movie' ? 'تشغيل' : 'الحلقات'}</Text></TouchableOpacity>
+              <TouchableOpacity style={st.btnDark} onPress={() => toggleFav(type, id, item)}><Ionicons name={inList ? 'checkmark' : 'add'} size={18} color="#fff" /><Text style={st.btnTxt}> قائمتي</Text></TouchableOpacity>
+              <TouchableOpacity style={st.btnDark} onPress={() => onOpen({ type, item })}><Ionicons name="information-circle-outline" size={18} color="#fff" /></TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+// ───────── فحص سرعة السيرفر ─────────
+function SpeedModal({ acc, d, onClose }) {
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setRes(null);
+    try {
+      const t0 = Date.now(); await api(acc, ''); const ping = Date.now() - t0;
+      const sample = d.movies.find((m) => /mp4|mkv/i.test(m.container_extension || '')) || d.movies[0];
+      let mbps = 0;
+      if (sample) {
+        const url = vodUrl(acc, sample.stream_id, sample.container_extension);
+        const t1 = Date.now();
+        const r = await fetch(url, { headers: { Range: 'bytes=0-3999999', 'User-Agent': UA } });
+        const b = await r.blob();
+        const sec = (Date.now() - t1) / 1000;
+        mbps = (b.size * 8) / sec / 1e6;
+      }
+      setRes({ ping, mbps });
+    } catch (e) { setRes({ err: String(e.message || e) }); }
+    setBusy(false);
+  };
+  useEffect(() => { run(); }, []);
+  const rec = (m) => (m >= 25 ? ['4K', C.green, 'بتقدر تحضر 4K بدون مشاكل'] : m >= 12 ? ['1080p', C.green, 'مناسب لـ Full HD'] : m >= 6 ? ['720p', C.gold, 'الأفضل تختار جودة HD'] : ['SD', C.red, 'الاتصال ضعيف، اختار جودة منخفضة']);
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', padding: 24 }}>
+        <View style={{ backgroundColor: C.card, borderRadius: 20, padding: 24, alignItems: 'center' }}>
+          <Ionicons name="speedometer" size={48} color={C.red} />
+          <Text style={[st.h2, { marginVertical: 10 }]}>سرعة الاتصال بالسيرفر</Text>
+          {busy && <><ActivityIndicator color={C.red} size="large" /><Text style={{ color: C.dim, marginTop: 10 }}>جاري القياس…</Text></>}
+          {res && res.err && <Text style={{ color: C.red, textAlign: 'center' }}>تعذّر القياس: {res.err}</Text>}
+          {res && !res.err && (() => { const [q, col, msg] = rec(res.mbps); return (
+            <>
+              <Text style={{ color: '#fff', fontSize: 46, fontWeight: '900' }}>{res.mbps.toFixed(1)}<Text style={{ fontSize: 18, color: C.dim }}> Mbps</Text></Text>
+              <Text style={{ color: C.dim }}>زمن الاستجابة: {res.ping} ms</Text>
+              <View style={{ backgroundColor: col, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 6, marginTop: 14 }}><Text style={{ color: '#000', fontWeight: '900' }}>الجودة المناسبة: {q}</Text></View>
+              <Text style={{ color: '#ccc', marginTop: 8 }}>{msg}</Text>
+            </>
+          ); })()}
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
+            <TouchableOpacity style={st.btnDark} onPress={run} disabled={busy}><Text style={st.btnTxt}>إعادة</Text></TouchableOpacity>
+            <TouchableOpacity style={st.btnRed} onPress={onClose}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// ───────── المباريات الآن ─────────
+function SportsView({ d, acc, onPick, openPlayer }) {
+  const chans = useMemo(() => {
+    const cats = new Set(d.liveCats.filter((c) => SPORT.test(c.category_name || '')).map((c) => c.category_id));
+    return d.live.filter((x) => cats.has(x.category_id) || SPORT.test(x.name)).slice(0, 120);
+  }, [d]);
+  const [now, setNow] = useState({});
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < chans.length && alive; i += 8) {
+        await Promise.all(chans.slice(i, i + 8).map((c) => api(acc, 'get_short_epg', `&stream_id=${c.stream_id}&limit=2`).then((r) => {
+          const e = ((r && r.epg_listings) || []).map((x) => ({ title: b64(x.title), start: +x.start_timestamp, end: +x.stop_timestamp }));
+          if (alive) setNow((m) => ({ ...m, [c.stream_id]: e }));
+        }).catch(() => {})));
+        if (alive) setDone(Math.min(chans.length, i + 8));
+      }
+    })();
+    return () => { alive = false; };
+  }, [chans]);
+  const ts = Date.now() / 1000;
+  const rows = [];
+  chans.forEach((c) => (now[c.stream_id] || []).forEach((e) => { if (e.end > ts) rows.push({ c, e, live: e.start <= ts, match: isMatch(e.title) }); }));
+  rows.sort((a, b) => (b.match - a.match) || (b.live - a.live) || a.e.start - b.e.start);
+  const seen = new Set();
+  const list = rows.filter((r) => { const k = r.e.title + r.e.start; if (seen.has(k + r.c.stream_id)) return false; seen.add(k + r.c.stream_id); return true; });
+  return (
+    <FlatList data={list} keyExtractor={(r) => r.c.stream_id + '_' + r.e.start} contentContainerStyle={{ paddingBottom: 120 }}
+      ListHeaderComponent={<Text style={{ color: C.dim, marginHorizontal: 16, marginBottom: 6 }}>{done < chans.length ? `جاري فحص القنوات الرياضية… ${done}/${chans.length}` : `${chans.length} قناة رياضية`}</Text>}
+      ListEmptyComponent={done >= chans.length ? <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>ما في مباريات بدليل البرامج هلّق</Text> : null}
+      renderItem={({ item: r }) => (
+        <TouchableOpacity style={[st.catRow, { alignItems: 'flex-start' }]} onPress={() => (r.live ? onPick(r.c) : null)} onLongPress={() => openPlayer({ url: liveUrl(acc, r.c.stream_id), title: r.c.clean, kind: 'live' })}>
+          <Logo uri={r.c.stream_icon} name={r.c.clean} size={46} />
+          <View style={{ flex: 1, marginHorizontal: 12 }}>
+            <Text style={[st.h3, { fontSize: 15 }]} numberOfLines={2}>{r.match ? '⚽ ' : ''}{r.e.title}</Text>
+            <Text style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>على قناة: {r.c.clean}</Text>
+            <Text style={{ color: r.live ? C.red : C.dim, fontSize: 12, marginTop: 2, fontWeight: '700' }}>{r.live ? `🔴 مباشر الآن · ${hm(r.e.start)} - ${hm(r.e.end)}` : `يبدأ ${hm(r.e.start)}`}</Text>
+            {r.live && <View style={[st.progBg, { marginTop: 6 }]}><View style={[st.progFg, { width: `${Math.min(100, ((ts - r.e.start) / (r.e.end - r.e.start)) * 100)}%` }]} /></View>}
+          </View>
+        </TouchableOpacity>
+      )} />
+  );
+}
+
+// ───────── البحث الموحّد ─────────
+function SearchScreen({ d, acc, openPlayer, openDetail, openActor, tmdbKey, onBack }) {
+  const [q, setQ] = useState('');
+  const [actors, setActors] = useState([]);
+  const s = q.trim().toLowerCase();
+  const res = useMemo(() => {
+    if (s.length < 2) return null;
+    const f = (l) => l.filter((x) => (x.name || '').toLowerCase().includes(s)).slice(0, 30);
+    return { live: f(d.live).slice(0, 15), movie: f(d.movies), series: f(d.series) };
+  }, [s, d]);
+  useEffect(() => {
+    if (!tmdbKey || s.length < 3) { setActors([]); return; }
+    const tm = setTimeout(() => tmdb(tmdbKey, '/search/person', `&query=${encodeURIComponent(q.trim())}`).then((r) => setActors(((r && r.results) || []).filter((p) => p.known_for_department === 'Acting').slice(0, 12))).catch(() => {}), 500);
+    return () => clearTimeout(tm);
+  }, [s]);
+  return (
+    <SafeAreaView style={{ flex: 1 }}>
+      <View style={[st.header, { gap: 10 }]}>
+        <TouchableOpacity onPress={onBack} style={st.iconBtn}><Ionicons name="chevron-back" size={24} color="#fff" /></TouchableOpacity>
+        <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="قنوات، أفلام، مسلسلات، ممثلين…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} returnKeyType="search" />
+      </View>
+      <Text style={{ color: C.dim, fontSize: 12, paddingHorizontal: 16 }}>🎤 للبحث بالصوت: اكبس زر المايك بالكيبورد واحكي الاسم</Text>
+      <ScrollView contentContainerStyle={{ paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
+        {res && res.live.length > 0 && <Row title={`📡 قنوات (${res.live.length})`}>
+          {res.live.map((c) => (
+            <TouchableOpacity key={c.stream_id} style={st.chRow} onPress={() => openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' })}>
+              <Logo uri={c.stream_icon} name={c.clean} size={52} /><Text style={[st.h3, { flex: 1, marginHorizontal: 12 }]} numberOfLines={1}>{c.clean}</Text><Ionicons name="play-circle" size={26} color="#fff" />
+            </TouchableOpacity>
+          ))}
+        </Row>}
+        {res && res.movie.length > 0 && <PosterRow title={`🎬 أفلام (${res.movie.length})`} items={res.movie} type="movie" onOpen={openDetail} />}
+        {res && res.series.length > 0 && <PosterRow title={`📺 مسلسلات (${res.series.length})`} items={res.series} type="series" onOpen={openDetail} />}
+        {actors.length > 0 && <Row title="🎭 ممثلين">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 14 }}>
+            {actors.map((p) => (
+              <TouchableOpacity key={p.id} style={{ width: 84, alignItems: 'center' }} onPress={() => openActor({ id: p.id, name: p.name })}>
+                {p.profile_path ? <Image source={{ uri: tmdbImg(p.profile_path) }} style={{ width: 76, height: 76, borderRadius: 38 }} /> : <View style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="person" size={32} color={C.dim} /></View>}
+                <Text style={{ color: '#fff', fontSize: 12, textAlign: 'center', marginTop: 6 }} numberOfLines={2}>{p.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </Row>}
+        {res && !res.live.length && !res.movie.length && !res.series.length && !actors.length && <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>ما في نتائج</Text>}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ───────── فلترة متقدمة ─────────
+const DECADES = [['all', 'كل السنين', 0, 9999], ['2020', '2020+', 2020, 9999], ['2010', '2010-2019', 2010, 2019], ['2000', '2000-2009', 2000, 2009], ['old', 'قبل 2000', 0, 1999]];
+const MINRATE = [['all', 'أي تقييم', 0], ['6', '6+', 6], ['7', '7+', 7], ['8', '8+', 8]];
+function FilterModal({ value, onChange, onClose }) {
+  const [f, setF] = useState(value);
+  const toggleG = (g) => setF({ ...f, genres: f.genres.includes(g) ? f.genres.filter((x) => x !== g) : [...f.genres, g] });
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={st.sheetWrap}><View style={st.sheet}>
+        <Text style={st.h2}>فلترة</Text>
+        <Text style={[st.h3, { marginTop: 14 }]}>السنة</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{DECADES.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, f.decade === k && st.chipOn]} onPress={() => setF({ ...f, decade: k })}><Text style={{ color: '#fff', fontWeight: '600' }}>{l}</Text></TouchableOpacity>)}</View>
+        <Text style={[st.h3, { marginTop: 14 }]}>التقييم</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{MINRATE.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, f.rate === k && st.chipOn]} onPress={() => setF({ ...f, rate: k })}><Text style={{ color: '#fff', fontWeight: '600' }}>★ {l}</Text></TouchableOpacity>)}</View>
+        <Text style={[st.h3, { marginTop: 14 }]}>النوع</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{GENRES.map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, f.genres.includes(k) && st.chipOn]} onPress={() => toggleG(k)}><Text style={{ color: '#fff', fontWeight: '600' }}>{l}</Text></TouchableOpacity>)}</View>
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
+          <TouchableOpacity style={[st.btnDark, { flex: 1 }]} onPress={() => { onChange(NOFILTER); onClose(); }}><Text style={st.btnTxt}>مسح</Text></TouchableOpacity>
+          <TouchableOpacity style={[st.btnRed, { flex: 1 }]} onPress={() => { onChange(f); onClose(); }}><Text style={st.btnTxt}>تطبيق</Text></TouchableOpacity>
+        </View>
+      </View></View>
+    </Modal>
+  );
+}
+const NOFILTER = { decade: 'all', rate: 'all', genres: [] };
+const filterActive = (f) => f.decade !== 'all' || f.rate !== 'all' || f.genres.length > 0;
+function applyFilter(items, f) {
+  const dec = DECADES.find((x) => x[0] === f.decade) || DECADES[0];
+  const min = (MINRATE.find((x) => x[0] === f.rate) || MINRATE[0])[2];
+  const gs = GENRES.filter((g) => f.genres.includes(g[0]));
+  return items.filter((x) => {
+    const y = +yearOf(x) || 0;
+    if (f.decade !== 'all' && (y < dec[2] || y > dec[3])) return false;
+    if (min && !(parseFloat(x.rating) >= min)) return false;
+    if (gs.length) { const txt = `${x.cat || ''} ${x.genre || ''}`; if (!gs.some((g) => g[2].test(txt))) return false; }
+    return true;
+  });
+}
+
+// ───────── تقييمي الشخصي ─────────
+function MyRating({ value, onChange }) {
+  const [note, setNote] = useState((value && value.note) || '');
+  const stars = (value && value.stars) || 0;
+  return (
+    <View style={{ backgroundColor: C.card, borderRadius: 16, padding: 14, marginTop: 18 }}>
+      <Text style={st.h3}>تقييمي</Text>
+      <View style={{ flexDirection: 'row', gap: 8, marginVertical: 8 }}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <TouchableOpacity key={n} onPress={() => onChange({ stars: n === stars ? 0 : n, note })}>
+            <Ionicons name={n <= stars ? 'star' : 'star-outline'} size={30} color={C.gold} />
+          </TouchableOpacity>
+        ))}
+      </View>
+      <TextInput style={[st.input, { backgroundColor: C.card2, marginBottom: 0 }]} placeholder="اكتب ملاحظة… (مثلاً: النهاية ممتازة)" placeholderTextColor={C.dim} value={note} onChangeText={setNote} onEndEditing={() => onChange({ stars, note })} multiline />
+    </View>
   );
 }
 
@@ -1493,7 +2006,7 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen }) {
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
@@ -1527,7 +2040,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
         let tid = tmdbId;
         if (!tid) {
           const y = yearOf(item);
-          const s = await tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent(item.clean.replace(/\(.*?\)/g, '').trim())}${y ? (kind === 'movie' ? '&year=' : '&first_air_date_year=') + y : ''}`);
+          const s = await tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent((item.key || item.clean).replace(/\(.*?\)/g, '').trim())}${y ? (kind === 'movie' ? '&year=' : '&first_air_date_year=') + y : ''}`);
           tid = s && s.results && s.results[0] && s.results[0].id;
         }
         if (!tid) return;
@@ -1578,7 +2091,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   const playMovie = () => {
     const ext = (info && info.movie_data && info.movie_data.container_extension) || item.container_extension;
     const key = 'm' + id;
-    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, kind: 'movie', region: item.region, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region, base: { type: 'movie', title: item.clean } }, resume: (prog[key] || {}).pos || 0 });
+    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, kind: 'movie', region: item.region, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region, base: { type: 'movie', title: item.clean, q: item.key || item.clean } }, resume: (prog[key] || {}).pos || 0 });
   };
   // يبني بيانات الحلقة مع رابط "الحلقة التالية" (نفس الموسم أو أول حلقة بالموسم اللي بعده)
   const mkEp = (sKey, idx) => {
@@ -1593,7 +2106,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
     const next = () => (idx + 1 < list.length ? mkEp(sKey, idx + 1) : (sKeys[sKeys.indexOf(sKey) + 1] ? mkEp(sKeys[sKeys.indexOf(sKey) + 1], 0) : null));
     return {
       url: epUrl(acc, ep.id, ep.container_extension), title, key, tech: t, kind: 'series', region: item.region, subKey: 's' + id, next,
-      meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean } },
+      meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean, q: item.key || item.clean } },
       resume: (prog[key] || {}).pos || 0,
     };
   };
@@ -1646,6 +2159,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
             {!info && <ActivityIndicator color={C.red} />}
             {!!(i.plot || i.description) && <Text style={{ color: '#ccc', lineHeight: 21 }}>{i.plot || i.description}</Text>}
             {!!i.director && <Text style={{ color: C.dim, marginTop: 8 }}>إخراج: {i.director}</Text>}
+            <MyRating value={(myRates || {})[type + id]} onChange={(v) => setMyRate(type + id, v)} />
 
             {cast && cast.length > 0 && (
               <>
@@ -1696,6 +2210,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
           <TouchableOpacity onPress={onClose} style={[st.iconBtn, { margin: 16 }]}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>
         </SafeAreaView>
       </View>
+      {overlay}
     </Modal>
   );
 }
