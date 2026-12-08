@@ -27,6 +27,9 @@ const epUrl = (a, id, ext) => `${a.server}/series/${a.username}/${a.password}/${
 // ───────── TMDB (للممثلين وأعمالهم) ─────────
 const tmdb = (key, path, q = '') =>
   fetch(`https://api.themoviedb.org/3${path}?api_key=${key}&language=ar-SA${q}`).then((r) => r.json());
+const DEFAULT_TMDB = '9fe2ff257906c36b801a9c897c506cea';
+const DEFAULT_OMDB = '2f17e8d6';
+const omdb = (key, q) => fetch(`https://www.omdbapi.com/?apikey=${key}${q}`).then((r) => r.json());
 const tmdbImg = (p, size = 'w185') => (p ? `https://image.tmdb.org/t/p/${size}${p}` : null);
 
 // ───────── تنظيف الأسماء والتصنيف ─────────
@@ -114,12 +117,13 @@ function Root() {
   const [accounts, setAccounts, l1] = usePersist('accounts', []);
   const [profiles, setProfiles, l2] = usePersist('profiles', []);
   const [tmdbKey, setTmdbKey, l3] = usePersist('tmdbKey', '');
+  const [omdbKey, setOmdbKey, l4] = usePersist('omdbKey', '');
   const [pid, setPid] = useState(null);
   const [editing, setEditing] = useState(null);
   const [login, setLogin] = useState(null);
   useEffect(() => { ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); }, []);
 
-  if (!l1 || !l2 || !l3) return <Center><ActivityIndicator color={C.red} /></Center>;
+  if (!l1 || !l2 || !l3 || !l4) return <Center><ActivityIndicator color={C.red} /></Center>;
 
   if (login || !accounts.length)
     return (
@@ -150,7 +154,7 @@ function Root() {
   if (!profiles.length) return <ProfileEditor init={{ isNew: true, accId: accounts[0].id }} accounts={accounts} onAddAccount={(draft) => setLogin({ cb: (a) => setEditing({ ...draft, accId: a.id }) })} onSave={(p) => setProfiles([p])} />;
   if (!prof || !acc)
     return <ProfilePicker profiles={profiles} accounts={accounts} onPick={(p) => setPid(p.id)} onEdit={(p) => setEditing(p)} onAdd={() => setEditing({ isNew: true, accId: accounts[0].id })} />;
-  return <Main key={prof.id} acc={acc} profile={prof} tmdbKey={tmdbKey} setTmdbKey={setTmdbKey} onSwitch={() => setPid(null)} />;
+  return <Main key={prof.id} acc={acc} profile={prof} tmdbKey={tmdbKey || DEFAULT_TMDB} setTmdbKey={setTmdbKey} omdbKey={omdbKey || DEFAULT_OMDB} setOmdbKey={setOmdbKey} onSwitch={() => setPid(null)} />;
 }
 
 function Login({ onDone, onCancel }) {
@@ -339,7 +343,7 @@ function prepare(lc, ls, vc, vs, sc, ss) {
   };
 }
 
-function Main({ acc, profile, tmdbKey, setTmdbKey, onSwitch }) {
+function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch }) {
   const pk = profile.id;
   const [tab, setTab] = useState('home');
   const [d, setD] = useState(null);
@@ -354,6 +358,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, onSwitch }) {
   const [actor, setActor] = useState(null);
   const [menu, setMenu] = useState(false);
   const [keyDraft, setKeyDraft] = useState(tmdbKey);
+  const [omdbDraft, setOmdbDraft] = useState(omdbKey);
 
   const load = useCallback(async () => {
     setErr(null); setD(null);
@@ -386,7 +391,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, onSwitch }) {
   if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity><TouchableOpacity style={{ marginTop: 14 }} onPress={onSwitch}><Text style={{ color: C.dim }}>تبديل الملف</Text></TouchableOpacity></Center>;
   if (!d) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
@@ -419,6 +424,11 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, onSwitch }) {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
             <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="API Key" placeholderTextColor={C.dim} value={keyDraft} onChangeText={setKeyDraft} autoCapitalize="none" autoCorrect={false} />
             <TouchableOpacity style={st.btnRed} onPress={() => { setTmdbKey(keyDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
+          </View>
+          <Text style={[st.h3, { marginTop: 14 }]}>مفتاح OMDb (لتقييمات IMDb)</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+            <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="OMDb API Key" placeholderTextColor={C.dim} value={omdbDraft} onChangeText={setOmdbDraft} autoCapitalize="none" autoCorrect={false} />
+            <TouchableOpacity style={st.btnRed} onPress={() => { setOmdbKey(omdbDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
           </View>
           <TouchableOpacity style={[st.btnDark, { marginTop: 16 }]} onPress={() => setMenu(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity>
         </View></View>
@@ -1026,7 +1036,7 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey }) {
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
@@ -1045,6 +1055,54 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
       tmdb(tmdbKey, `/${type === 'movie' ? 'movie' : 'tv'}/${tmdbId}/credits`).then((r) => setCast(r && r.cast && r.cast.length ? r.cast.slice(0, 20).map((c) => ({ id: c.id, name: c.name, character: c.character, photo: tmdbImg(c.profile_path) })) : names)).catch(() => setCast(names));
     else setCast(names);
   }, [info]);
+
+  // ───── تقييمات IMDb (عبر OMDb) أو TMDB كبديل ─────
+  const [rate, setRate] = useState(null);
+  const [epRates, setEpRates] = useState({});
+  const ids = useRef({});
+  useEffect(() => {
+    if (!info || !tmdbKey) return;
+    (async () => {
+      try {
+        const kind = type === 'movie' ? 'movie' : 'tv';
+        let tid = tmdbId;
+        if (!tid) {
+          const y = yearOf(item);
+          const s = await tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent(item.clean.replace(/\(.*?\)/g, '').trim())}${y ? (kind === 'movie' ? '&year=' : '&first_air_date_year=') + y : ''}`);
+          tid = s && s.results && s.results[0] && s.results[0].id;
+        }
+        if (!tid) return;
+        const [det, ext] = await Promise.all([tmdb(tmdbKey, `/${kind}/${tid}`), tmdb(tmdbKey, `/${kind}/${tid}/external_ids`)]);
+        ids.current = { tid, imdb: (ext && ext.imdb_id) || (det && det.imdb_id) };
+        if (omdbKey && ids.current.imdb) {
+          const o = await omdb(omdbKey, `&i=${ids.current.imdb}`);
+          if (o && o.imdbRating && o.imdbRating !== 'N/A') { setRate({ src: 'IMDb', v: o.imdbRating, votes: o.imdbVotes }); return; }
+        }
+        if (det && det.vote_average) setRate({ src: 'TMDB', v: det.vote_average.toFixed(1), votes: det.vote_count });
+      } catch (e) {}
+    })();
+  }, [info]);
+  useEffect(() => {
+    if (type !== 'series' || !season || !tmdbKey) return;
+    (async () => {
+      for (let k = 0; k < 20 && !ids.current.tid; k++) await new Promise((r) => setTimeout(r, 300));
+      const { tid, imdb } = ids.current;
+      try {
+        if (omdbKey && imdb) {
+          const o = await omdb(omdbKey, `&i=${imdb}&Season=${season}`);
+          if (o && o.Episodes) {
+            const m = {}; o.Episodes.forEach((e) => { if (e.imdbRating && e.imdbRating !== 'N/A') m[+e.Episode] = { v: e.imdbRating, src: 'IMDb' }; });
+            if (Object.keys(m).length) { setEpRates(m); return; }
+          }
+        }
+        if (tid) {
+          const r = await tmdb(tmdbKey, `/tv/${tid}/season/${season}`);
+          const m = {}; ((r && r.episodes) || []).forEach((e) => { if (e.vote_average) m[+e.episode_number] = { v: e.vote_average.toFixed(1), src: 'TMDB' }; });
+          setEpRates(m);
+        }
+      } catch (e) {}
+    })();
+  }, [season, info]);
 
   const poster = imgOf(type, item);
   const bd = (Array.isArray(i.backdrop_path) ? i.backdrop_path[0] : i.backdrop_path) || i.cover_big || i.movie_image || poster;
@@ -1078,6 +1136,15 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
             <Text style={{ color: C.dim, marginVertical: 6 }}>
               {[yearOf(i.releasedate ? { ...i, name: '' } : item), i.genre, i.duration, (i.rating || item.rating) ? `★ ${(+(i.rating || item.rating)).toFixed(1)}` : ''].filter(Boolean).join(' · ')}
             </Text>
+            {rate && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
+                <View style={{ backgroundColor: rate.src === 'IMDb' ? C.gold : '#01b4e4', borderRadius: 5, paddingHorizontal: 6, paddingVertical: 2 }}>
+                  <Text style={{ color: '#000', fontWeight: '900', fontSize: 12 }}>{rate.src}</Text>
+                </View>
+                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16, marginLeft: 8 }}>★ {rate.v}<Text style={{ color: C.dim, fontSize: 12 }}>/10</Text></Text>
+                {!!rate.votes && <Text style={{ color: C.dim, fontSize: 12, marginLeft: 8 }}>({rate.votes} تقييم)</Text>}
+              </View>
+            )}
             {tech && (tech.height || tech.fps) ? (
               <View style={{ flexDirection: 'row', gap: 6, marginBottom: 4 }}>
                 {[resLabel(tech.height), tech.fps, tech.codec].filter(Boolean).map((b) => <View key={b} style={st.badge}><Text style={st.badgeTxt}>{b}</Text></View>)}
@@ -1131,7 +1198,10 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                       </View>
                       <View style={{ flex: 1, marginLeft: 12, justifyContent: 'center' }}>
                         <Text style={st.h3} numberOfLines={2}>{ep.episode_num}. {ep.title}</Text>
-                        {!!(ep.info && ep.info.duration) && <Text style={{ color: C.dim, fontSize: 12 }}>{ep.info.duration}</Text>}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                          {epRates[+ep.episode_num] && <Text style={{ color: C.gold, fontSize: 12, fontWeight: '800' }}>{epRates[+ep.episode_num].src} ★ {epRates[+ep.episode_num].v}</Text>}
+                          {!!(ep.info && ep.info.duration) && <Text style={{ color: C.dim, fontSize: 12 }}>{ep.info.duration}</Text>}
+                        </View>
                       </View>
                     </TouchableOpacity>
                   );
