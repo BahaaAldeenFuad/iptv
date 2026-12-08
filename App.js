@@ -213,7 +213,7 @@ function PinModal({ profile, onOk, onCancel }) {
     if (v.length === 4) { if (v === profile.pin) onOk(); else { Alert.alert('رمز خاطئ'); setPin(''); } }
   };
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="fade" onRequestClose={onCancel}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
         <Avatar av={profile.avatar} size={80} />
         <Text style={[st.h2, { marginVertical: 14 }]}>أدخل رمز {profile.name}</Text>
@@ -591,7 +591,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       {quick && <QuickView {...common} x={quick} onClose={() => setQuick(null)} onOpen={(x) => { setQuick(null); later(() => setDetail(x)); }} />}
       {speedOpen && <SpeedModal acc={acc} d={d} onClose={() => setSpeedOpen(false)} />}
       {statsOpen && <StatsModal stats={stats} onClose={() => setStatsOpen(false)} />}
-      <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
+      <Modal supportedOrientations={ORIENT} visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
         <View style={st.sheetWrap}><View style={st.sheet}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
             <Avatar av={profile.avatar} size={56} />
@@ -645,7 +645,7 @@ function StatsModal({ stats, onClose }) {
     </View>
   );
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <View style={st.header}><Text style={st.h1}>إحصائياتي</Text><TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity></View>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
@@ -696,6 +696,7 @@ function TabBar({ tab, setTab }) {
 // ───────── المشغّل (VLC — يشغّل كل الصيغ) ─────────
 const UA = 'VLC/3.0.20 LibVLC/3.0.20';
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const ORIENT = ['portrait', 'landscape', 'landscape-left', 'landscape-right'];
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const SLEEPS = [[0, 'إيقاف'], [15, '15 دقيقة'], [30, '30 دقيقة'], [60, 'ساعة'], [-1, 'نهاية الحلقة']];
 const ASPECTS = [['contain', 'المقاس الأصلي'], ['cover', 'ملء الشاشة'], ['fill', 'تمديد'], ['16:9', '16:9'], ['4:3', '4:3'], ['21:9', '21:9']];
@@ -1026,8 +1027,8 @@ function PlayerModal({ p: p0, onClose, onProgress, onWatched }) {
   const save = () => { const cp = pRef.current; const { t, d } = last.current; if (cp.key && d > 0 && t > 3) onProgress(cp, t, d); };
   const flushWatch = () => { const cp = pRef.current; if (onWatched && watched.current > 5) onWatched(watched.current, cp.kind || 'movie', cp.region); watched.current = 0; };
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-    return () => { save(); flushWatch(); ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
+    const tm = setTimeout(() => ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {}), 400);
+    return () => { clearTimeout(tm); save(); flushWatch(); ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
   }, []);
   const goNext = p.next ? () => {
     save(); flushWatch();
@@ -1287,7 +1288,7 @@ function ArchiveModal({ acc, ch, onPlay, onClose }) {
     }).catch(() => setList([]));
   }, []);
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <View style={st.header}>
           <View style={{ flex: 1 }}><Text style={st.h2}>⏪ الأرشيف</Text><Text style={{ color: C.dim }}>{ch.clean}</Text></View>
@@ -1347,7 +1348,7 @@ function GuideModal({ acc, channels, onPlay, rems, setRems, onClose }) {
   };
   const ROWH = 64;
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <View style={st.header}>
           <Text style={st.h2}>📅 دليل البرامج</Text>
@@ -1529,7 +1530,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 
       {guide && list && <GuideModal acc={acc} channels={list} rems={rems} setRems={setRems} onClose={() => setGuide(false)} onPlay={(p) => { setGuide(false); later(() => openPlayer(p)); }} />}
       {archive && <ArchiveModal acc={acc} ch={archive} onClose={() => setArchive(null)} onPlay={(p) => { setArchive(null); setCur(null); later(() => openPlayer(p)); }} />}
-      <Modal visible={manage} animationType="slide" onRequestClose={() => setManage(false)}>
+      <Modal supportedOrientations={ORIENT} visible={manage} animationType="slide" onRequestClose={() => setManage(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}>
             <Text style={st.h2}>إخفاء الفئات</Text>
@@ -1626,7 +1627,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey }) {
       )}
 
       {filtOpen && <FilterModal value={filt} onChange={setFilt} onClose={() => setFiltOpen(false)} />}
-      <Modal visible={pick} animationType="slide" onRequestClose={() => setPick(false)}>
+      <Modal supportedOrientations={ORIENT} visible={pick} animationType="slide" onRequestClose={() => setPick(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}><Text style={st.h2}>اختر الفئة</Text><TouchableOpacity style={st.btnRed} onPress={() => setPick(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity></View>
           <FlatList data={[{ category_id: null, clean: 'كل الفئات' }, ...cats]} keyExtractor={(c) => String(c.category_id)}
@@ -1772,7 +1773,7 @@ function QuickView({ x, acc, fav, toggleFav, onClose, onOpen }) {
   const inList = !!(fav[type] || {})[id];
   const age = useAge(type, item);
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity activeOpacity={1} onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 }}>
         <TouchableOpacity activeOpacity={1} style={{ backgroundColor: C.card, borderRadius: 20, overflow: 'hidden' }}>
           <Image source={{ uri: bd }} style={{ width: '100%', height: 190, backgroundColor: C.card2 }} />
@@ -1817,7 +1818,7 @@ function SpeedModal({ acc, d, onClose }) {
   useEffect(() => { run(); }, []);
   const rec = (m) => (m >= 25 ? ['4K', C.green, 'بتقدر تحضر 4K بدون مشاكل'] : m >= 12 ? ['1080p', C.green, 'مناسب لـ Full HD'] : m >= 6 ? ['720p', C.gold, 'الأفضل تختار جودة HD'] : ['SD', C.red, 'الاتصال ضعيف، اختار جودة منخفضة']);
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', padding: 24 }}>
         <View style={{ backgroundColor: C.card, borderRadius: 20, padding: 24, alignItems: 'center' }}>
           <Ionicons name="speedometer" size={48} color={C.red} />
@@ -1942,7 +1943,7 @@ function FilterModal({ value, onChange, onClose }) {
   const [f, setF] = useState(value);
   const toggleG = (g) => setF({ ...f, genres: f.genres.includes(g) ? f.genres.filter((x) => x !== g) : [...f.genres, g] });
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="slide" onRequestClose={onClose}>
       <View style={st.sheetWrap}><View style={st.sheet}>
         <Text style={st.h2}>فلترة</Text>
         <Text style={[st.h3, { marginTop: 14 }]}>السنة</Text>
@@ -2114,7 +2115,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   useEffect(() => { if (x.autoplay && info && type === 'movie') playMovie(); }, [info]);
 
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: C.bg }}>
         <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
           <View style={{ width: W, height: W * 0.75 }}>
@@ -2243,7 +2244,7 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
   }, []);
   const colW = (W - 16 * 2 - 12 * 2) / 3;
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <View style={st.header}>
           <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="chevron-down" size={24} color="#fff" /></TouchableOpacity>
