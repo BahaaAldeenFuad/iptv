@@ -27,7 +27,7 @@ jobs:
           cp index.js app/index.js
           cd app
           npm install
-          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types
           npm install react-native-vlc-media-player@1.0.98
 
       - name: Generate iOS project
