@@ -23,12 +23,13 @@ jobs:
         run: |
           npx --yes create-expo-app@latest app --template blank@sdk-54 --no-install
           cp App.js app/App.js
-          cp app.json app/app.json
           cp index.js app/index.js
+          cp icon.png app/icon.png
           cd app
           npm install
-          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness
           npm install react-native-vlc-media-player@1.0.98
+          cp ../app.json app.json
 
       - name: Generate iOS project
         run: |
