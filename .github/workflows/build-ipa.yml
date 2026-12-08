@@ -24,6 +24,7 @@ jobs:
           npx --yes create-expo-app@latest app --template blank@sdk-54 --no-install
           cp App.js app/App.js
           cp app.json app/app.json
+          cp index.js app/index.js
           cd app
           npm install
           npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons
@@ -47,6 +48,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 50
           mkdir -p Payload
           cp -R build/App.xcarchive/Products/Applications/*.app Payload/
+          echo "===== DIAG: app contents ====="
+          APP=$(ls -d Payload/*.app); ls "$APP"; ls "$APP/Frameworks" || echo "NO Frameworks folder"
+          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")"
+          echo "===== DIAG: linked libraries ====="; otool -L "$BIN" | grep -v "/usr/lib\|/System" || true
+          echo "===== DIAG: JS bundle ====="; ls -lh "$APP"/main.jsbundle || echo "NO JS BUNDLE"
           zip -qry "$GITHUB_WORKSPACE/IPTV.ipa" Payload
           ls -lh "$GITHUB_WORKSPACE/IPTV.ipa"
 
