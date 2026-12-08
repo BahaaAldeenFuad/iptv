@@ -2,8 +2,9 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, FlatList, ScrollView, Image, Modal,
-  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert, SafeAreaView,
+  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert, SafeAreaView, PanResponder, Linking, Switch,
 } from 'react-native';
+import * as Brightness from 'expo-brightness';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -197,6 +198,26 @@ function Login({ onDone, onCancel }) {
 // ───────── الملفات الشخصية (مثل نتفلكس) ─────────
 const AV_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#f4511e', '#6d4c41'];
 const AV_EMOJI = ['😎', '🦁', '🐼', '🚀', '🎮', '⚽', '🎬', '👑'];
+const ACCENTS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#d81b60', '#fdd835'];
+const KIDS = /kid|child|cartoon|anime|family|disney|pixar|أطفال|اطفال|كرتون|انمي|أنمي|عائل|spacetoon|سبيستون|براعم/i;
+
+function PinModal({ profile, onOk, onCancel }) {
+  const [pin, setPin] = useState('');
+  const check = (v) => {
+    setPin(v);
+    if (v.length === 4) { if (v === profile.pin) onOk(); else { Alert.alert('رمز خاطئ'); setPin(''); } }
+  };
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', alignItems: 'center', justifyContent: 'center', padding: 30 }}>
+        <Avatar av={profile.avatar} size={80} />
+        <Text style={[st.h2, { marginVertical: 14 }]}>أدخل رمز {profile.name}</Text>
+        <TextInput style={[st.input, { width: 200, textAlign: 'center', fontSize: 28, letterSpacing: 14 }]} value={pin} onChangeText={check} keyboardType="number-pad" secureTextEntry maxLength={4} autoFocus />
+        <TouchableOpacity onPress={onCancel}><Text style={{ color: C.dim, marginTop: 10 }}>إلغاء</Text></TouchableOpacity>
+      </View>
+    </Modal>
+  );
+}
 function Avatar({ av, size = 100 }) {
   const r = size * 0.18;
   if (av && av.type === 'img') return <Image source={{ uri: av.value }} style={{ width: size, height: size, borderRadius: r }} />;
@@ -217,7 +238,9 @@ function useAccountInfo(accounts) {
 }
 
 function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
+  applyAccent('#e53935');
   const [edit, setEdit] = useState(false);
+  const [locked, setLocked] = useState(null);
   const info = useAccountInfo(accounts);
   const size = (W - 32 * 2 - 24) / 2;
   return (
@@ -233,12 +256,12 @@ function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
         {profiles.map((p) => {
           const acc = accounts.find((a) => a.id === p.accId);
           return (
-            <TouchableOpacity key={p.id} style={{ width: size, alignItems: 'center' }} onPress={() => (edit ? onEdit(p) : onPick(p))}>
+            <TouchableOpacity key={p.id} style={{ width: size, alignItems: 'center' }} onPress={() => (edit ? (p.pin ? setLocked({ p, edit: true }) : onEdit(p)) : (p.pin ? setLocked({ p }) : onPick(p)))}>
               <View>
                 <Avatar av={p.avatar} size={size} />
                 {edit && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: size * 0.18, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="pencil" size={36} color="#fff" /></View>}
               </View>
-              <Text style={[st.h3, { marginTop: 8 }]}>{p.name}</Text>
+              <Text style={[st.h3, { marginTop: 8 }]}>{p.kids ? '🧸 ' : ''}{p.pin ? '🔒 ' : ''}{p.name}</Text>
               {acc && <Text style={{ color: C.dim, fontSize: 11, textAlign: 'center', marginTop: 2 }}>{expiryText(info[acc.id])}</Text>}
             </TouchableOpacity>
           );
@@ -252,6 +275,7 @@ function ProfilePicker({ profiles, accounts, onPick, onEdit, onAdd }) {
           </TouchableOpacity>
         )}
       </ScrollView>
+      {locked && <PinModal profile={locked.p} onCancel={() => setLocked(null)} onOk={() => { const l = locked; setLocked(null); l.edit ? onEdit(l.p) : onPick(l.p); }} />}
     </SafeAreaView>
   );
 }
@@ -260,6 +284,9 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
   const [name, setName] = useState(init.name || '');
   const [avatar, setAvatar] = useState(init.avatar || { type: 'emoji', value: AV_EMOJI[Math.floor(Math.random() * 8)], color: AV_COLORS[Math.floor(Math.random() * 8)] });
   const [accId, setAccId] = useState(init.accId || (accounts[0] && accounts[0].id));
+  const [kids, setKids] = useState(!!init.kids);
+  const [pin, setPin] = useState(init.pin || '');
+  const [accent, setAccent] = useState(init.accent || ACCENTS[0]);
   const id = init.id || String(Date.now());
   const pickPhoto = async () => {
     try {
@@ -269,7 +296,8 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
   };
   const save = () => {
     if (!name.trim()) return Alert.alert('اكتب اسم الملف');
-    onSave({ id, name: name.trim(), avatar, accId });
+    if (pin && !/^\d{4}$/.test(pin)) return Alert.alert('الرمز لازم يكون 4 أرقام');
+    onSave({ id, name: name.trim(), avatar, accId, kids, pin, accent });
   };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -292,6 +320,20 @@ function ProfileEditor({ init, accounts, onSave, onDelete, onCancel, onAddAccoun
           ))}
         </View>
         <TextInput style={st.input} placeholder="اسم الملف" placeholderTextColor={C.dim} value={name} onChangeText={setName} />
+        <View style={[st.sheetRow, { width: '100%', paddingHorizontal: 4 }]}>
+          <Text style={st.sheetTxt}>🧸 وضع الأطفال (كرتون ومحتوى عائلي بس)</Text>
+          <Switch value={kids} onValueChange={setKids} />
+        </View>
+        <View style={[st.sheetRow, { width: '100%', paddingHorizontal: 4 }]}>
+          <Text style={st.sheetTxt}>🔒 رمز PIN (اختياري)</Text>
+          <TextInput style={[st.input, { width: 110, marginBottom: 0, textAlign: 'center', backgroundColor: C.card2 }]} value={pin} onChangeText={(v) => setPin(v.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" secureTextEntry maxLength={4} placeholder="----" placeholderTextColor={C.dim} />
+        </View>
+        <Text style={[st.h3, { alignSelf: 'flex-start', marginTop: 14, marginBottom: 8 }]}>لون التطبيق</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignSelf: 'flex-start' }}>
+          {ACCENTS.map((c) => (
+            <TouchableOpacity key={c} onPress={() => setAccent(c)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: c, borderWidth: accent === c ? 3 : 0, borderColor: '#fff' }} />
+          ))}
+        </View>
         <Text style={[st.h3, { alignSelf: 'flex-start', marginTop: 10, marginBottom: 6 }]}>الحساب المرتبط</Text>
         {accounts.map((a) => (
           <TouchableOpacity key={a.id} style={[st.sheetRow, { width: '100%' }]} onPress={() => setAccId(a.id)}>
@@ -344,7 +386,13 @@ function prepare(lc, ls, vc, vs, sc, ss) {
 }
 
 function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch }) {
+  applyAccent(profile.accent || '#e53935');
   const pk = profile.id;
+  const [stats, setStats] = usePersist('stats_' + pk, { days: {}, type: {}, region: {} });
+  const [rems, setRems] = usePersist('rem_' + pk, []);
+  const [seen, setSeen, seenLoaded] = usePersist('seen_' + pk, {});
+  const [statsOpen, setStatsOpen] = useState(false);
+  const newAlerted = useRef(false);
   const [tab, setTab] = useState('home');
   const [d, setD] = useState(null);
   const [err, setErr] = useState(null);
@@ -365,7 +413,15 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
     try {
       const [u, ...r] = await Promise.all(['', 'get_live_categories', 'get_live_streams', 'get_vod_categories', 'get_vod_streams', 'get_series_categories', 'get_series'].map((x) => api(acc, x)));
       setUi(u && u.user_info);
-      setD(prepare(...r));
+      if (profile.kids) {
+        // وضع الأطفال: نخلي بس فئات الكرتون والعائلة
+        const keep = (cats, items) => {
+          const ok = new Set((Array.isArray(cats) ? cats : []).filter((c) => KIDS.test(c.category_name || '')).map((c) => c.category_id));
+          return [(Array.isArray(cats) ? cats : []).filter((c) => ok.has(c.category_id)), (Array.isArray(items) ? items : []).filter((i) => ok.has(i.category_id))];
+        };
+        const [lc, ls] = keep(r[0], r[1]); const [vc, vs] = keep(r[2], r[3]); const [sc, ss] = keep(r[4], r[5]);
+        setD(prepare(lc, ls, vc, vs, sc, ss));
+      } else setD(prepare(...r));
     } catch (e) { setErr(String(e.message || e)); }
   }, [acc]);
   useEffect(() => { load(); }, [load]);
@@ -388,10 +444,55 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       setFav((f) => { const t = f[m.ftype] || {}; if (!t[m.fid] || t[m.fid].status === 'watched') return f; return { ...f, [m.ftype]: { ...t, [m.fid]: { ...t[m.fid], status: 'watched' } } }; });
   }, []);
 
+  const addWatch = useCallback((sec, kind, region) => {
+    const day = new Date().toISOString().slice(0, 10);
+    setStats((s0) => {
+      const s = s0 || { days: {}, type: {}, region: {} };
+      const dd = { ...((s.days || {})[day] || {}) }; dd[kind] = (dd[kind] || 0) + sec;
+      const rg = region || (kind === 'live' ? 'live' : 'foreign');
+      return { days: { ...(s.days || {}), [day]: dd }, type: { ...(s.type || {}), [kind]: ((s.type || {})[kind] || 0) + sec }, region: { ...(s.region || {}), [rg]: ((s.region || {})[rg] || 0) + sec } };
+    });
+  }, []);
+
+  // تذكيرات البرامج (تشتغل والتطبيق مفتوح)
+  useEffect(() => {
+    const iv = setInterval(() => {
+      const now = Date.now() / 1000;
+      const due = rems.filter((r) => r.start - now <= 60 && r.start - now > -600);
+      if (!due.length) return;
+      setRems((rs) => rs.filter((r) => !due.some((x) => x.id === r.id)));
+      due.forEach((r) => Alert.alert('⏰ بيبلّش هلّق', `${r.title}\nعلى ${r.channel}`, [{ text: 'لاحقاً' }, { text: 'شاهد', onPress: () => setPlayer({ url: liveUrl(acc, r.streamId), title: r.channel, kind: 'live' }) }]));
+    }, 20000);
+    return () => clearInterval(iv);
+  }, [rems]);
+
+  // حلقات جديدة لمسلسلات قائمتي
+  const newEps = useMemo(() => {
+    const set = new Set();
+    if (!d || !seenLoaded) return set;
+    Object.keys(fav.series || {}).forEach((id) => {
+      const cur = d.series.find((x) => String(x.series_id) === id);
+      if (cur && seen[id] && +cur.last_modified > +seen[id]) set.add(id);
+    });
+    return set;
+  }, [d, fav, seen, seenLoaded]);
+  useEffect(() => {
+    if (!d || !seenLoaded) return;
+    const init = {};
+    Object.keys(fav.series || {}).forEach((id) => { if (!seen[id]) { const cur = d.series.find((x) => String(x.series_id) === id); if (cur) init[id] = cur.last_modified || 1; } });
+    if (Object.keys(init).length) setSeen((s) => ({ ...s, ...init }));
+    if (newEps.size && !newAlerted.current) {
+      newAlerted.current = true;
+      const names = [...newEps].map((id) => (d.series.find((x) => String(x.series_id) === id) || {}).clean).filter(Boolean);
+      Alert.alert('🆕 حلقات جديدة', names.slice(0, 8).join('\n'));
+    }
+  }, [d, fav, seenLoaded, newEps.size]);
+  const markSeen = (id) => { const cur = d && d.series.find((x) => String(x.series_id) === String(id)); if (cur) setSeen((s) => ({ ...s, [id]: cur.last_modified || 1 })); };
+
   if (err) return <Center><Text style={st.h2}>تعذّر تحميل البيانات</Text><Text style={{ color: C.dim, marginVertical: 8 }}>{err}</Text><TouchableOpacity style={st.btnRed} onPress={load}><Text style={st.btnTxt}>إعادة المحاولة</Text></TouchableOpacity><TouchableOpacity style={{ marginTop: 14 }} onPress={onSwitch}><Text style={{ color: C.dim }}>تبديل الملف</Text></TouchableOpacity></Center>;
   if (!d) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
@@ -403,7 +504,8 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       <TabBar tab={tab} setTab={setTab} />
       {detail && <Detail {...common} x={detail} onClose={() => setDetail(null)} />}
       {actor && <ActorModal {...common} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); setDetail(x); }} />}
-      {player && <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} />}
+      {player && <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} />}
+      {statsOpen && <StatsModal stats={stats} onClose={() => setStatsOpen(false)} />}
       <Modal visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
         <View style={st.sheetWrap}><View style={st.sheet}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
@@ -419,6 +521,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
             {ui && <Text style={{ color: C.dim, marginTop: 2 }}>الحالة: {ui.status} · الأجهزة: {ui.active_cons || 0}/{ui.max_connections || '?'}</Text>}
           </View>
           <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); onSwitch(); }}><Ionicons name="people" size={20} color="#fff" /><Text style={st.sheetTxt}>تبديل الملف الشخصي</Text></TouchableOpacity>
+          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); setStatsOpen(true); }}><Ionicons name="stats-chart" size={20} color="#fff" /><Text style={st.sheetTxt}>إحصائيات المشاهدة</Text></TouchableOpacity>
           <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); load(); }}><Ionicons name="refresh" size={20} color="#fff" /><Text style={st.sheetTxt}>تحديث القوائم</Text></TouchableOpacity>
           <Text style={[st.h3, { marginTop: 14 }]}>مفتاح TMDB (لصور الممثلين وأعمالهم)</Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
@@ -434,6 +537,56 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
         </View></View>
       </Modal>
     </View>
+  );
+}
+
+function StatsModal({ stats, onClose }) {
+  const days = stats.days || {};
+  const hrs = (s) => (s / 3600).toFixed(1);
+  const month = new Date().toISOString().slice(0, 7);
+  const monthTotal = Object.entries(days).filter(([k]) => k.startsWith(month)).reduce((a, [, v]) => a + Object.values(v).reduce((x, y) => x + y, 0), 0);
+  const last7 = [...Array(7)].map((_, i) => { const dt = new Date(Date.now() - (6 - i) * 86400000); const k = dt.toISOString().slice(0, 10); const v = days[k] || {}; return { k, label: ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'][dt.getDay()], sec: Object.values(v).reduce((x, y) => x + y, 0) }; });
+  const max = Math.max(1, ...last7.map((x) => x.sec));
+  const type = stats.type || {}; const region = stats.region || {};
+  const tot = (o) => Math.max(1, Object.values(o).reduce((a, b) => a + b, 0));
+  const Bar = ({ label, v, all, color }) => (
+    <View style={{ marginVertical: 6 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: '#fff' }}>{label}</Text><Text style={{ color: C.dim }}>{hrs(v || 0)} ساعة</Text></View>
+      <View style={{ height: 8, backgroundColor: C.card2, borderRadius: 4, marginTop: 4 }}><View style={{ height: 8, width: `${((v || 0) / all) * 100}%`, backgroundColor: color, borderRadius: 4 }} /></View>
+    </View>
+  );
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <View style={st.header}><Text style={st.h1}>إحصائياتي</Text><TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity></View>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }}>
+          <View style={{ backgroundColor: C.card, borderRadius: 18, padding: 18, alignItems: 'center' }}>
+            <Text style={{ color: C.dim }}>هالشهر حضرت</Text>
+            <Text style={{ color: '#fff', fontSize: 44, fontWeight: '900' }}>{hrs(monthTotal)}</Text>
+            <Text style={{ color: C.dim }}>ساعة</Text>
+          </View>
+          <Text style={[st.h2, { marginTop: 22, marginBottom: 10 }]}>آخر 7 أيام</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 140, gap: 8 }}>
+            {last7.map((x) => (
+              <View key={x.k} style={{ flex: 1, alignItems: 'center' }}>
+                <Text style={{ color: C.dim, fontSize: 10 }}>{x.sec ? hrs(x.sec) : ''}</Text>
+                <View style={{ width: '70%', height: Math.max(3, (x.sec / max) * 100), backgroundColor: C.red, borderRadius: 4 }} />
+                <Text style={{ color: C.dim, fontSize: 10, marginTop: 4 }}>{x.label}</Text>
+              </View>
+            ))}
+          </View>
+          <Text style={[st.h2, { marginTop: 22 }]}>حسب النوع</Text>
+          <Bar label="🎬 أفلام" v={type.movie} all={tot(type)} color={C.red} />
+          <Bar label="📺 مسلسلات" v={type.series} all={tot(type)} color="#1e88e5" />
+          <Bar label="📡 بث مباشر" v={type.live} all={tot(type)} color={C.green} />
+          <Text style={[st.h2, { marginTop: 22 }]}>حسب التصنيف</Text>
+          <Bar label="🌙 عربي" v={region.ar} all={tot(region)} color={C.gold} />
+          <Bar label="🌍 أجنبي" v={region.foreign} all={tot(region)} color="#8e24aa" />
+          <Bar label="🍥 انمي" v={region.anime} all={tot(region)} color="#00acc1" />
+          <Bar label="📡 مباشر" v={region.live} all={tot(region)} color={C.green} />
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
   );
 }
 
@@ -454,8 +607,10 @@ function TabBar({ tab, setTab }) {
 // ───────── المشغّل (VLC — يشغّل كل الصيغ) ─────────
 const UA = 'VLC/3.0.20 LibVLC/3.0.20';
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const SLEEPS = [[0, 'إيقاف'], [15, '15 دقيقة'], [30, '30 دقيقة'], [60, 'ساعة'], [-1, 'نهاية الحلقة']];
 
-function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
+function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, title, tech, kind, subKey, muted, compact }) {
   const ref = useRef(null);
   const [paused, setPaused] = useState(false);
   const [t, setT] = useState(0);
@@ -471,15 +626,74 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
   const [subUri, setSubUri] = useState(undefined);
   const [sheet, setSheet] = useState(false);
   const [subLink, setSubLink] = useState('');
+  const [rate, setRate] = useState(1);
+  const [sleep, setSleep] = useState(0); // دقائق، أو -1 = نهاية الحلقة
+  const [sleepAt, setSleepAt] = useState(0);
+  const [hint, setHint] = useState('');
+  const [skipped, setSkipped] = useState(false);
+  const [nextOff, setNextOff] = useState(false);
   const tries = useRef(0);
   const resumed = useRef(false);
   const hideT = useRef(null);
-  const poke = () => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 4000); };
-  useEffect(() => { poke(); return () => clearTimeout(hideT.current); }, []);
-  const seekTo = (sec) => { if (dur > 0 && ref.current) { ref.current.seek(Math.max(0, Math.min(0.999, sec / dur))); setT(sec); } };
-  const h = (vinfo && vinfo.videoSize && vinfo.videoSize.height) || (tech && tech.height);
-  const badges = [resLabel(h), tech && tech.fps, tech && tech.codec].filter(Boolean);
+  const hintT = useRef(null);
+  const boxW = useRef(W);
   const full = !!onClose;
+
+  const flash = (m) => { setHint(m); clearTimeout(hintT.current); hintT.current = setTimeout(() => setHint(''), 900); };
+  const poke = () => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 4000); };
+  useEffect(() => { poke(); return () => { clearTimeout(hideT.current); clearTimeout(hintT.current); }; }, []);
+  const seekTo = (sec) => { if (dur > 0 && ref.current) { ref.current.seek(Math.max(0, Math.min(0.999, sec / dur))); setT(sec); } };
+
+  // مؤقت النوم
+  useEffect(() => {
+    if (!sleepAt) return;
+    const iv = setInterval(() => { if (Date.now() >= sleepAt) { setPaused(true); setSleepAt(0); setSleep(0); setErr('⏾ مؤقت النوم: تم الإيقاف'); } }, 5000);
+    return () => clearInterval(iv);
+  }, [sleepAt]);
+
+  // الإيماءات: نقرتين للتقديم/الترجيع، سحب على اليسار للإضاءة
+  const H = useRef({});
+  H.current = { seekBy: (s) => seekTo(t + s), toggle: () => (show ? setShow(false) : poke()) };
+  const lastTap = useRef(0);
+  const singleT = useRef(null);
+  const g0 = useRef(null);
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: (e) => {
+      g0.current = { x: e.nativeEvent.locationX, b: null, moved: false };
+      Brightness.getBrightnessAsync().then((b) => { if (g0.current) g0.current.b = b; }).catch(() => {});
+    },
+    onPanResponderMove: (e, g) => {
+      const s = g0.current; if (!s) return;
+      if (Math.abs(g.dy) > 14) s.moved = true;
+      if (s.moved && s.x < boxW.current / 2 && s.b != null) {
+        const nb = Math.max(0, Math.min(1, s.b - g.dy / 300));
+        Brightness.setBrightnessAsync(nb).catch(() => {});
+        setHint(`☀️ ${Math.round(nb * 100)}%`);
+      }
+    },
+    onPanResponderRelease: (e, g) => {
+      const s = g0.current; g0.current = null;
+      clearTimeout(hintT.current); hintT.current = setTimeout(() => setHint(''), 700);
+      if (!s || s.moved || Math.abs(g.dx) > 14) return;
+      const now = Date.now();
+      if (now - lastTap.current < 280) {
+        clearTimeout(singleT.current); lastTap.current = 0;
+        const right = s.x > boxW.current / 2;
+        H.current.seekBy(right ? 10 : -10); flash(right ? '⏩ +10' : '⏪ -10');
+      } else {
+        lastTap.current = now;
+        singleT.current = setTimeout(() => H.current.toggle(), 280);
+      }
+    },
+  }), []);
+
+  const h = (vinfo && vinfo.videoSize && vinfo.videoSize.height) || (tech && tech.height);
+  const badges = [resLabel(h), tech && tech.fps, tech && tech.codec, rate !== 1 ? `${rate}x` : null, sleep ? '⏾' : null].filter(Boolean);
+  const left = dur - t;
+  const showSkip = kind === 'series' && dur > 0 && t > 3 && t < 300 && !skipped;
+  const showNext = !!onNext && dur > 60 && left < 20 && left > 0 && !nextOff && sleep !== -1;
 
   const pickSubFile = async () => {
     try {
@@ -487,14 +701,26 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
       if (!r.canceled && r.assets && r.assets[0]) { setSubUri(r.assets[0].uri); setSheet(false); }
     } catch (e) { Alert.alert('تعذّر فتح الملف', String(e.message || e)); }
   };
+  const chooseText = (tr) => {
+    setTextTrack(tr ? tr.id : -1);
+    if (subKey) AsyncStorage.setItem('sub_' + subKey, tr ? tr.name : '__off').catch(() => {});
+  };
 
   return (
-    <View style={[{ backgroundColor: '#000' }, style]}>
+    <View style={[{ backgroundColor: '#000' }, style]} onLayout={(e) => { boxW.current = e.nativeEvent.layout.width; }}>
       <VLCPlayer
-        key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay resizeMode="contain"
+        key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay resizeMode="contain" rate={rate} muted={!!muted}
         textTrack={textTrack} audioTrack={audioTrack} subtitleUri={subUri}
         source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect'] }}
-        onLoad={(e) => setVinfo(e)}
+        onLoad={(e) => {
+          setVinfo(e);
+          if (subKey) AsyncStorage.getItem('sub_' + subKey).then((name) => {
+            if (!name) return;
+            if (name === '__off') return setTextTrack(-1);
+            const tr = (e.textTracks || []).find((x) => x.name === name);
+            if (tr) setTextTrack(tr.id);
+          }).catch(() => {});
+        }}
         onProgress={(e) => {
           const ct = (e.currentTime || 0) / 1000, dd = (e.duration || 0) / 1000;
           setT(ct); setDur(dd); if (!started) setStarted(true); setErr(''); tries.current = 0;
@@ -502,65 +728,95 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
           onTime && onTime(ct, dd);
         }}
         onPlaying={() => { setStarted(true); setErr(''); }}
+        onEnded={() => {
+          if (sleep === -1) { setPaused(true); setErr('⏾ مؤقت النوم: انتهت الحلقة'); return; }
+          if (onNext && !nextOff) onNext(); else onEnded && onEnded();
+        }}
         onError={() => {
           if (tries.current < 4) { tries.current++; setErr(`إعادة الاتصال… (${tries.current})`); setTimeout(() => setKey((k) => k + 1), 1500); }
           else setErr('تعذّر التشغيل. تأكد من الاشتراك أو جرّب لاحقاً.');
         }}
       />
-      <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={() => (show ? setShow(false) : poke())}>
-        {(!started || err) && (
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            {!err && <ActivityIndicator color="#fff" size="large" />}
-            {!!err && <Text style={{ color: '#fff', backgroundColor: 'rgba(0,0,0,0.6)', padding: 10, borderRadius: 10, textAlign: 'center' }}>{err}</Text>}
-          </View>
-        )}
-        {show && (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', padding: full ? 18 : 8, paddingHorizontal: full ? 40 : 8 }}>
-              {full && <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>}
-              <View style={{ flex: 1, marginHorizontal: 10 }}>
-                {!!title && <Text style={st.h3} numberOfLines={1}>{title}</Text>}
-                {badges.length > 0 && (
-                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
-                    {badges.map((b) => <View key={b} style={st.badge}><Text style={st.badgeTxt}>{b}</Text></View>)}
-                  </View>
-                )}
-              </View>
-              <TouchableOpacity onPress={() => { setSheet(true); poke(); }} style={st.iconBtn}><Ionicons name="text" size={20} color="#fff" /></TouchableOpacity>
-            </View>
-            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 50 }}>
-              {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t - 10); poke(); }}><Ionicons name="play-back" size={34} color="#fff" /></TouchableOpacity>}
-              <TouchableOpacity onPress={() => { setPaused(!paused); poke(); }}><Ionicons name={paused ? 'play' : 'pause'} size={50} color="#fff" /></TouchableOpacity>
-              {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t + 10); poke(); }}><Ionicons name="play-forward" size={34} color="#fff" /></TouchableOpacity>}
-            </View>
-            {dur > 0 ? (
-              <View style={{ paddingHorizontal: full ? 40 : 12, paddingBottom: full ? 20 : 8 }}>
-                <TouchableOpacity activeOpacity={1} onLayout={(e) => setBarW(e.nativeEvent.layout.width)} onPress={(e) => { seekTo((e.nativeEvent.locationX / barW) * dur); poke(); }} style={{ paddingVertical: 10 }}>
-                  <View style={{ height: 4, backgroundColor: '#555', borderRadius: 2 }}>
-                    <View style={{ height: 4, width: `${Math.min(100, (t / dur) * 100)}%`, backgroundColor: C.red, borderRadius: 2 }} />
-                  </View>
-                </TouchableOpacity>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                  <Text style={{ color: '#fff', fontSize: 12 }}>{fmt(t)}</Text>
-                  <Text style={{ color: '#fff', fontSize: 12 }}>-{fmt(dur - t)}</Text>
+      <View style={StyleSheet.absoluteFill} {...pan.panHandlers} />
+
+      {(!started || err) ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          {!err && <ActivityIndicator color="#fff" size="large" />}
+          {!!err && <Text style={{ color: '#fff', backgroundColor: 'rgba(0,0,0,0.6)', padding: 10, borderRadius: 10, textAlign: 'center' }}>{err}</Text>}
+        </View>
+      ) : null}
+      {!!hint && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+          <Text style={{ color: '#fff', fontSize: 22, fontWeight: '800', backgroundColor: 'rgba(0,0,0,0.55)', paddingVertical: 8, paddingHorizontal: 16, borderRadius: 14 }}>{hint}</Text>
+        </View>
+      )}
+
+      {show && (
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.38)' }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: full ? 18 : 8, paddingHorizontal: full ? 40 : 8 }}>
+            {full && <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>}
+            <View style={{ flex: 1, marginHorizontal: 10 }} pointerEvents="none">
+              {!!title && <Text style={st.h3} numberOfLines={1}>{title}</Text>}
+              {badges.length > 0 && !compact && (
+                <View style={{ flexDirection: 'row', gap: 6, marginTop: 4 }}>
+                  {badges.map((b) => <View key={b} style={st.badge}><Text style={st.badgeTxt}>{b}</Text></View>)}
                 </View>
-              </View>
-            ) : (
-              <View style={{ padding: 12, flexDirection: 'row', alignItems: 'center' }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.red, marginRight: 6 }} /><Text style={{ color: '#fff', fontWeight: '700' }}>مباشر</Text>
-              </View>
-            )}
+              )}
+            </View>
+            {!compact && <TouchableOpacity onPress={() => { setSheet(true); poke(); }} style={st.iconBtn}><Ionicons name="options" size={20} color="#fff" /></TouchableOpacity>}
           </View>
-        )}
-      </TouchableOpacity>
+          <View pointerEvents="box-none" style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 50 }}>
+            {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t - 10); poke(); }}><Ionicons name="play-back" size={34} color="#fff" /></TouchableOpacity>}
+            <TouchableOpacity onPress={() => { setPaused(!paused); setErr(''); poke(); }}><Ionicons name={paused ? 'play' : 'pause'} size={50} color="#fff" /></TouchableOpacity>
+            {dur > 0 && <TouchableOpacity onPress={() => { seekTo(t + 10); poke(); }}><Ionicons name="play-forward" size={34} color="#fff" /></TouchableOpacity>}
+          </View>
+          {dur > 0 ? (
+            <View style={{ paddingHorizontal: full ? 40 : 12, paddingBottom: full ? 20 : 8 }}>
+              <TouchableOpacity activeOpacity={1} onLayout={(e) => setBarW(e.nativeEvent.layout.width)} onPress={(e) => { seekTo((e.nativeEvent.locationX / barW) * dur); poke(); }} style={{ paddingVertical: 10 }}>
+                <View style={{ height: 4, backgroundColor: '#555', borderRadius: 2 }}>
+                  <View style={{ height: 4, width: `${Math.min(100, (t / dur) * 100)}%`, backgroundColor: C.red, borderRadius: 2 }} />
+                </View>
+              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ color: '#fff', fontSize: 12 }}>{fmt(t)}</Text>
+                <Text style={{ color: '#fff', fontSize: 12 }}>-{fmt(left)}</Text>
+              </View>
+            </View>
+          ) : (
+            <View pointerEvents="none" style={{ padding: 12, flexDirection: 'row', alignItems: 'center' }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.red, marginRight: 6 }} /><Text style={{ color: '#fff', fontWeight: '700' }}>مباشر</Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {showSkip && (
+        <TouchableOpacity style={[st.floatBtn, { bottom: full ? 90 : 40 }]} onPress={() => { seekTo(t + 85); setSkipped(true); }}>
+          <Text style={st.btnTxt}>تخطّي المقدمة ⏭</Text>
+        </TouchableOpacity>
+      )}
+      {showNext && (
+        <View style={[st.floatBtn, { bottom: full ? 90 : 40, flexDirection: 'row', gap: 10, alignItems: 'center' }]}>
+          <TouchableOpacity onPress={() => onNext()}><Text style={st.btnTxt}>الحلقة التالية خلال {Math.ceil(left)} ▶</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => setNextOff(true)}><Ionicons name="close" size={18} color="#fff" /></TouchableOpacity>
+        </View>
+      )}
 
       <Modal visible={sheet} transparent animationType="fade" supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']} onRequestClose={() => setSheet(false)}>
         <TouchableOpacity activeOpacity={1} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center' }} onPress={() => setSheet(false)}>
-          <TouchableOpacity activeOpacity={1} style={{ width: 420, maxWidth: '92%', maxHeight: '90%', backgroundColor: C.card, borderRadius: 18, padding: 16 }}>
+          <TouchableOpacity activeOpacity={1} style={{ width: 440, maxWidth: '92%', maxHeight: '90%', backgroundColor: C.card, borderRadius: 18, padding: 16 }}>
             <ScrollView>
-              <Text style={st.h2}>الترجمة</Text>
-              <TrackRow label="بدون ترجمة" on={textTrack === -1} onPress={() => setTextTrack(-1)} />
-              {((vinfo && vinfo.textTracks) || []).filter((x) => x.id !== -1).map((x) => <TrackRow key={'t' + x.id} label={x.name} on={textTrack === x.id} onPress={() => setTextTrack(x.id)} />)}
+              <Text style={st.h2}>سرعة التشغيل</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 }}>
+                {SPEEDS.map((s) => <TouchableOpacity key={s} style={[st.chip, rate === s && st.chipOn]} onPress={() => setRate(s)}><Text style={{ color: '#fff', fontWeight: '700' }}>{s}x</Text></TouchableOpacity>)}
+              </View>
+              <Text style={[st.h2, { marginTop: 10 }]}>مؤقت النوم</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 8 }}>
+                {SLEEPS.map(([m, l]) => <TouchableOpacity key={m} style={[st.chip, sleep === m && st.chipOn]} onPress={() => { setSleep(m); setSleepAt(m > 0 ? Date.now() + m * 60000 : 0); }}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>)}
+              </View>
+              <Text style={[st.h2, { marginTop: 10 }]}>الترجمة</Text>
+              <TrackRow label="بدون ترجمة" on={textTrack === -1} onPress={() => chooseText(null)} />
+              {((vinfo && vinfo.textTracks) || []).filter((x) => x.id !== -1).map((x) => <TrackRow key={'t' + x.id} label={x.name} on={textTrack === x.id} onPress={() => chooseText(x)} />)}
               <TrackRow icon="document-attach-outline" label="إضافة ملف ترجمة (srt / vtt / ass)" onPress={pickSubFile} />
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
                 <TextInput style={[st.input, { flex: 1, marginBottom: 0, backgroundColor: C.card2 }]} placeholder="أو الصق رابط ملف ترجمة" placeholderTextColor={C.dim} value={subLink} onChangeText={setSubLink} autoCapitalize="none" autoCorrect={false} />
@@ -582,6 +838,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, title, tech }) {
                   tech && tech.bitrate ? `البت ريت: ${tech.bitrate} kbps` : null,
                 ].filter(Boolean).join('\n')}
               </Text>
+              <Text style={{ color: C.dim, marginTop: 12, fontSize: 12 }}>💡 نقرتين يمين/يسار = تقديم/ترجيع 10 ثواني · اسحب على يسار الشاشة للإضاءة</Text>
             </ScrollView>
           </TouchableOpacity>
         </TouchableOpacity>
@@ -597,33 +854,78 @@ const TrackRow = ({ label, on, onPress, icon }) => (
   </TouchableOpacity>
 );
 
-function PlayerModal({ p, onClose, onProgress }) {
+function PlayerModal({ p: p0, onClose, onProgress, onWatched }) {
+  const [p, setP] = useState(p0);
+  const pRef = useRef(p0);
+  pRef.current = p;
   const last = useRef({ t: 0, d: 0, saved: 0 });
-  const save = () => { const { t, d } = last.current; if (p.key && d > 0 && t > 3) onProgress(p, t, d); };
+  const watched = useRef(0);
+  const save = () => { const cp = pRef.current; const { t, d } = last.current; if (cp.key && d > 0 && t > 3) onProgress(cp, t, d); };
+  const flushWatch = () => { const cp = pRef.current; if (onWatched && watched.current > 5) onWatched(watched.current, cp.kind || 'movie', cp.region); watched.current = 0; };
   useEffect(() => {
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-    return () => { save(); ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
+    return () => { save(); flushWatch(); ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {}); };
   }, []);
+  const goNext = p.next ? () => {
+    save(); flushWatch();
+    const n = p.next();
+    if (n) { last.current = { t: 0, d: 0, saved: 0 }; setP(n); } else onClose();
+  } : null;
   return (
     <Modal visible animationType="fade" supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']} onRequestClose={onClose}>
       <StatusBar hidden />
       <VPlayer
-        url={p.url} title={p.title} tech={p.tech} resume={p.resume || 0} onClose={onClose} style={{ flex: 1 }}
-        onTime={(t, d) => { last.current.t = t; last.current.d = d; if (Date.now() - last.current.saved > 5000) { last.current.saved = Date.now(); save(); } }}
+        key={p.url} url={p.url} title={p.title} tech={p.tech} kind={p.kind} subKey={p.subKey} resume={p.resume || 0}
+        onClose={onClose} onNext={goNext} onEnded={onClose} style={{ flex: 1 }}
+        onTime={(t, d) => {
+          const dt = t - last.current.t;
+          if (dt > 0 && dt < 3) watched.current += dt;
+          last.current.t = t; last.current.d = d;
+          if (Date.now() - last.current.saved > 5000) { last.current.saved = Date.now(); save(); }
+        }}
       />
     </Modal>
   );
 }
 
-function MiniPlayer({ url }) {
-  return <VPlayer url={url} style={{ width: '100%', height: W * 0.5625 }} />;
+function MiniPlayer({ url, height, muted, title }) {
+  return <VPlayer url={url} muted={muted} title={title} compact style={{ width: '100%', height: height || W * 0.5625 }} />;
 }
 
 // ───────── الرئيسية ─────────
 const favItems = (fav, type) => Object.values(fav[type] || {}).map((x) => (x && x.item ? x.item : x));
 
-function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile }) {
+// يطابق نتائج TMDB مع المكتبة عندك
+const matchLocal = (d, list) => {
+  const out = []; const seen = new Set();
+  (list || []).forEach((w) => {
+    const hit = d.titles.get(norm(w.title || w.name || '')) || d.titles.get(norm(w.original_title || w.original_name || ''));
+    if (hit && !seen.has(hit.type + idOf(hit.type, hit.item))) { seen.add(hit.type + idOf(hit.type, hit.item)); out.push(hit); }
+  });
+  return out;
+};
+
+function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdbKey }) {
   const hero = d.movieRecent.slice(0, 10);
+  const [trending, setTrending] = useState([]);
+  const [because, setBecause] = useState(null);
+  useEffect(() => {
+    if (!tmdbKey) return;
+    Promise.all([1, 2, 3, 4, 5].map((pg) => tmdb(tmdbKey, '/trending/all/week', `&page=${pg}`).catch(() => ({}))))
+      .then((rs) => setTrending(matchLocal(d, rs.flatMap((r) => (r && r.results) || [])))).catch(() => {});
+    const lastBase = Object.values(prog).sort((a, b) => b.t - a.t).map((v) => v.meta && v.meta.base).find(Boolean);
+    if (lastBase) {
+      const kind = lastBase.type === 'movie' ? 'movie' : 'tv';
+      tmdb(tmdbKey, `/search/${kind}`, `&query=${encodeURIComponent(lastBase.title.replace(/\(.*?\)/g, '').trim())}`).then((r) => {
+        const tid = r && r.results && r.results[0] && r.results[0].id;
+        if (!tid) return;
+        return Promise.all([1, 2].map((pg) => tmdb(tmdbKey, `/${kind}/${tid}/recommendations`, `&page=${pg}`).catch(() => ({})))).then((rs) => {
+          const list = matchLocal(d, rs.flatMap((x) => (x && x.results) || []));
+          if (list.length) setBecause({ title: lastBase.title, list });
+        });
+      }).catch(() => {});
+    }
+  }, []);
   const [idx, setIdx] = useState(0);
   const ref = useRef(null);
   useEffect(() => {
@@ -680,7 +982,7 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile }) {
       {cw.length > 0 && <Row title="متابعة المشاهدة">
         <FlatList horizontal data={cw} keyExtractor={(x) => x.k} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
           renderItem={({ item }) => (
-            <TouchableOpacity style={{ width: 240 }} onPress={() => openPlayer({ url: item.url, title: item.meta.title, key: item.k, meta: item.meta, tech: item.meta.tech, resume: item.pos })}>
+            <TouchableOpacity style={{ width: 240 }} onPress={() => openPlayer({ url: item.url, title: item.meta.title, key: item.k, meta: item.meta, tech: item.meta.tech, kind: item.meta.kind, region: item.meta.region, resume: item.pos })}>
               <Image source={{ uri: item.meta.image }} style={{ width: 240, height: 135, borderRadius: 14, backgroundColor: C.card }} />
               <View style={st.progBg}><View style={[st.progFg, { width: `${Math.min(100, (item.pos / item.dur) * 100)}%` }]} /></View>
               <Text style={[st.h3, { marginTop: 6 }]} numberOfLines={1}>{item.meta.title}</Text>
@@ -692,13 +994,21 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile }) {
       {liveFav.length > 0 && <Row title="قنواتي المفضلة">
         <FlatList horizontal data={liveFav} keyExtractor={(x) => String(x.stream_id)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
           renderItem={({ item }) => (
-            <TouchableOpacity style={{ width: 90, alignItems: 'center' }} onPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean })}>
+            <TouchableOpacity style={{ width: 90, alignItems: 'center' }} onPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean, kind: 'live' })}>
               <Logo uri={item.stream_icon} name={item.clean} size={80} />
               <Text style={{ color: '#fff', fontSize: 12, marginTop: 4 }} numberOfLines={1}>{item.clean}</Text>
             </TouchableOpacity>
           )} />
       </Row>}
 
+      {trending.length > 0 && <Row title="🔥 رائج هالأسبوع">
+        <FlatList horizontal data={trending.slice(0, 30)} keyExtractor={(x) => x.type + idOf(x.type, x.item)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
+          renderItem={({ item: x, index }) => <Poster item={x.item} type={x.type} onPress={() => openDetail(x)} badge={<View style={[st.statusBadge, { backgroundColor: C.red, width: 30 }]}><Text style={{ color: '#fff', fontWeight: '900', fontSize: 12 }}>{index + 1}</Text></View>} />} />
+      </Row>}
+      {because && <Row title={`لأنك شاهدت ${because.title}`}>
+        <FlatList horizontal data={because.list.slice(0, 30)} keyExtractor={(x) => x.type + idOf(x.type, x.item)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
+          renderItem={({ item: x }) => <Poster item={x.item} type={x.type} onPress={() => openDetail(x)} />} />
+      </Row>}
       {later.length > 0 && <Row title="بدي أشوفها">
         <FlatList horizontal data={later.slice(0, 40)} keyExtractor={(x, i) => String(i)} showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
           renderItem={({ item: v }) => { const type = v.item.series_id ? 'series' : 'movie'; return <Poster item={v.item} type={type} onPress={() => openDetail({ type, item: v.item })} />; }} />
@@ -757,8 +1067,137 @@ const PosterRow = ({ title, items, type, onOpen, onAll }) => (
 
 // ───────── البث المباشر ─────────
 const ROW_H = 76;
-function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, openPlayer }) {
+// ───────── الأرشيف (Catch-up) ودليل البرامج ─────────
+const pad = (n) => String(n).padStart(2, '0');
+const tsUrl = (a, id, startTs, endTs) => {
+  const dt = new Date(startTs * 1000);
+  const start = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}:${pad(dt.getHours())}-${pad(dt.getMinutes())}`;
+  return `${a.server}/timeshift/${a.username}/${a.password}/${Math.ceil((endTs - startTs) / 60)}/${start}/${id}.ts`;
+};
+const hm = (ts) => { const dt = new Date(ts * 1000); return `${pad(dt.getHours())}:${pad(dt.getMinutes())}`; };
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+function ArchiveModal({ acc, ch, onPlay, onClose }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    api(acc, 'get_simple_data_table', `&stream_id=${ch.stream_id}`).then((r) => {
+      const now = Date.now() / 1000;
+      const maxAge = (+ch.tv_archive_duration || 3) * 86400;
+      setList(((r && r.epg_listings) || []).map((e) => ({ title: b64(e.title), start: +e.start_timestamp, end: +e.stop_timestamp, arch: +e.has_archive === 1 }))
+        .filter((e) => e.end < now && now - e.start < maxAge).sort((a, b) => b.start - a.start));
+    }).catch(() => setList([]));
+  }, []);
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <View style={st.header}>
+          <View style={{ flex: 1 }}><Text style={st.h2}>⏪ الأرشيف</Text><Text style={{ color: C.dim }}>{ch.clean}</Text></View>
+          <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>
+        </View>
+        {!list ? <ActivityIndicator color={C.red} style={{ marginTop: 40 }} /> : (
+          <FlatList data={list} keyExtractor={(e) => String(e.start)} contentContainerStyle={{ paddingBottom: 40 }}
+            ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>ما في برامج مؤرشفة لهالقناة</Text>}
+            renderItem={({ item: e, index }) => {
+              const day = DAYS[new Date(e.start * 1000).getDay()];
+              const showDay = index === 0 || DAYS[new Date(list[index - 1].start * 1000).getDay()] !== day;
+              return (
+                <View>
+                  {showDay && <Text style={[st.h3, { color: C.red, marginHorizontal: 16, marginTop: 14 }]}>{day}</Text>}
+                  <TouchableOpacity style={st.sheetRow} onPress={() => onPlay({ url: tsUrl(acc, ch.stream_id, e.start, e.end), title: `${ch.clean} · ${e.title}`, kind: 'live' })}>
+                    <Text style={{ color: C.dim, width: 50 }}>{hm(e.start)}</Text>
+                    <Text style={st.sheetTxt} numberOfLines={2}>{e.title}</Text>
+                    <Ionicons name="play-circle" size={24} color="#fff" />
+                  </TouchableOpacity>
+                </View>
+              );
+            }} />
+        )}
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const PX = 4; // بكسل لكل دقيقة
+function GuideModal({ acc, channels, onPlay, rems, setRems, onClose }) {
+  const [epg, setEpg] = useState({});
+  const chs = channels.slice(0, 40);
+  const now = Date.now() / 1000;
+  const t0 = Math.floor(now / 1800) * 1800 - 1800;
+  const span = 6 * 3600;
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < chs.length && alive; i += 6) {
+        await Promise.all(chs.slice(i, i + 6).map((c) => api(acc, 'get_short_epg', `&stream_id=${c.stream_id}&limit=10`).then((r) => {
+          if (alive) setEpg((m) => ({ ...m, [c.stream_id]: ((r && r.epg_listings) || []).map((e) => ({ title: b64(e.title), start: +e.start_timestamp, end: +e.stop_timestamp })) }));
+        }).catch(() => {})));
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
+  const remOn = (c, e) => rems.some((r) => r.id === `${c.stream_id}_${e.start}`);
+  const tapProg = (c, e) => {
+    if (e.end < now) {
+      if (+c.tv_archive === 1) onPlay({ url: tsUrl(acc, c.stream_id, e.start, e.end), title: `${c.clean} · ${e.title}`, kind: 'live' });
+      else Alert.alert('انتهى البرنامج', 'هالقناة ما فيها أرشيف.');
+    } else if (e.start > now) {
+      const id = `${c.stream_id}_${e.start}`;
+      if (remOn(c, e)) setRems((rs) => rs.filter((r) => r.id !== id));
+      else { setRems((rs) => [...rs, { id, title: e.title, channel: c.clean, streamId: c.stream_id, start: e.start }]); Alert.alert('⏰ تم التذكير', `رح نذكّرك لما يبلّش "${e.title}" (والتطبيق مفتوح).`); }
+    } else onPlay({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' });
+  };
+  const ROWH = 64;
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <View style={st.header}>
+          <Text style={st.h2}>📅 دليل البرامج</Text>
+          <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>
+        </View>
+        <Text style={{ color: C.dim, paddingHorizontal: 16, marginBottom: 8, fontSize: 12 }}>اضغط برنامج جاي للتذكير · برنامج فات للأرشيف · البرنامج الحالي للمشاهدة</Text>
+        <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+          <View style={{ flexDirection: 'row' }}>
+            <View style={{ width: 70, paddingTop: 24 }}>
+              {chs.map((c) => <View key={c.stream_id} style={{ height: ROWH, justifyContent: 'center', alignItems: 'center' }}><Logo uri={c.stream_icon} name={c.clean} size={50} /></View>)}
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View>
+                <View style={{ height: 24, width: (span / 60) * PX }}>
+                  {[...Array(12)].map((_, k) => <Text key={k} style={{ position: 'absolute', left: k * 30 * PX + 4, color: C.dim, fontSize: 11 }}>{hm(t0 + k * 1800)}</Text>)}
+                  <View style={{ position: 'absolute', left: ((now - t0) / 60) * PX, top: 0, width: 2, height: 24, backgroundColor: C.red }} />
+                </View>
+                {chs.map((c) => (
+                  <View key={c.stream_id} style={{ height: ROWH, width: (span / 60) * PX }}>
+                    {(epg[c.stream_id] || []).filter((e) => e.end > t0 && e.start < t0 + span).map((e) => {
+                      const x = Math.max(0, ((e.start - t0) / 60) * PX);
+                      const w = Math.max(30, ((Math.min(e.end, t0 + span) - Math.max(e.start, t0)) / 60) * PX - 3);
+                      const live = e.start <= now && e.end > now;
+                      return (
+                        <TouchableOpacity key={e.start} onPress={() => tapProg(c, e)} style={{ position: 'absolute', left: x, top: 4, width: w, height: ROWH - 8, borderRadius: 8, padding: 6, backgroundColor: live ? C.red : e.end < now ? '#1a1d25' : C.card2 }}>
+                          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }} numberOfLines={1}>{remOn(c, e) ? '⏰ ' : ''}{e.title}</Text>
+                          <Text style={{ color: live ? '#fff' : C.dim, fontSize: 10 }}>{hm(e.start)} - {hm(e.end)}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                    {!epg[c.stream_id] && <Text style={{ color: C.dim, marginTop: 22, marginLeft: 8 }}>…</Text>}
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, openPlayer, rems, setRems }) {
   const [cat, setCat] = useState(null);
+  const [split, setSplit] = useState(false);
+  const [cur2, setCur2] = useState(null);
+  const [audio2, setAudio2] = useState(false);
+  const [guide, setGuide] = useState(false);
+  const [archive, setArchive] = useState(null);
   const [q, setQ] = useState('');
   const [searching, setSearching] = useState(false);
   const [cur, setCur] = useState(null);
@@ -780,6 +1219,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
   }, [cat, q, fav, recent, hiddenSet, d]);
 
   const select = (ch) => {
+    if (split && cur && ch.stream_id !== cur.stream_id) { setCur2(ch); setRecent((p) => [ch, ...p.filter((x) => x.stream_id !== ch.stream_id)].slice(0, 20)); return; }
     setCur(ch); setEpg(null);
     setRecent((p) => [ch, ...p.filter((x) => x.stream_id !== ch.stream_id)].slice(0, 20));
     api(acc, 'get_short_epg', `&stream_id=${ch.stream_id}&limit=2`)
@@ -808,6 +1248,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         )}
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
+          {list && list.length > 0 && <TouchableOpacity style={st.iconBtn} onPress={() => setGuide(true)}><Ionicons name="calendar-outline" size={22} color="#fff" /></TouchableOpacity>}
           <TouchableOpacity style={st.iconBtn} onPress={() => setManage(true)}><Ionicons name="eye-off-outline" size={22} color="#fff" /></TouchableOpacity>
         </View>
       </View>
@@ -815,7 +1256,17 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 
       {cur && (
         <View style={{ marginBottom: 6 }}>
-          <MiniPlayer key={cur.stream_id} url={liveUrl(acc, cur.stream_id)} />
+          {split && cur2 ? (
+            <View>
+              <MiniPlayer key={'a' + cur.stream_id} url={liveUrl(acc, cur.stream_id)} height={W * 0.42} muted={audio2} title={cur.clean} />
+              <MiniPlayer key={'b' + cur2.stream_id} url={liveUrl(acc, cur2.stream_id)} height={W * 0.42} muted={!audio2} title={cur2.clean} />
+              <View style={{ flexDirection: 'row', backgroundColor: C.card2 }}>
+                <TouchableOpacity style={{ flex: 1, padding: 8, alignItems: 'center' }} onPress={() => setAudio2(!audio2)}><Text style={{ color: '#fff', fontWeight: '700' }}>🔊 الصوت من: {audio2 ? cur2.clean : cur.clean}</Text></TouchableOpacity>
+                <TouchableOpacity style={{ padding: 8 }} onPress={() => setCur2(null)}><Ionicons name="close" size={20} color="#fff" /></TouchableOpacity>
+              </View>
+            </View>
+          ) : <MiniPlayer key={cur.stream_id} url={liveUrl(acc, cur.stream_id)} />}
+          {split && !cur2 && <Text style={{ color: '#fff', backgroundColor: C.red, textAlign: 'center', padding: 6, fontWeight: '700' }}>اختار القناة الثانية من القائمة</Text>}
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: C.card }}>
             <Logo uri={cur.stream_icon} name={cur.clean} size={40} />
             <View style={{ flex: 1, marginHorizontal: 10 }}>
@@ -827,9 +1278,11 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
                 </>
               ) : <Text style={{ color: C.dim, fontSize: 12 }}>{epg ? 'لا يوجد دليل برامج' : '…'}</Text>}
             </View>
+            {+cur.tv_archive === 1 && <TouchableOpacity onPress={() => setArchive(cur)} style={{ padding: 6 }}><Ionicons name="time-outline" size={22} color="#fff" /></TouchableOpacity>}
+            <TouchableOpacity onPress={() => { setSplit(!split); setCur2(null); }} style={{ padding: 6 }}><Ionicons name="tablet-landscape-outline" size={22} color={split ? C.red : '#fff'} /></TouchableOpacity>
             <TouchableOpacity onPress={() => toggleFav('live', cur.stream_id, cur)} style={{ padding: 6 }}><Ionicons name={isFav(cur) ? 'heart' : 'heart-outline'} size={22} color={isFav(cur) ? C.red : '#fff'} /></TouchableOpacity>
-            <TouchableOpacity onPress={() => { const c = cur; setCur(null); openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean }); }} style={{ padding: 6 }}><Ionicons name="expand" size={22} color="#fff" /></TouchableOpacity>
-            <TouchableOpacity onPress={() => setCur(null)} style={{ padding: 6 }}><Ionicons name="close" size={22} color="#fff" /></TouchableOpacity>
+            <TouchableOpacity onPress={() => { const c = cur; setCur(null); openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' }); }} style={{ padding: 6 }}><Ionicons name="expand" size={22} color="#fff" /></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setCur(null); setCur2(null); setSplit(false); }} style={{ padding: 6 }}><Ionicons name="close" size={22} color="#fff" /></TouchableOpacity>
           </View>
         </View>
       )}
@@ -861,9 +1314,10 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
           contentContainerStyle={{ paddingBottom: 120 }}
           ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>لا توجد قنوات</Text>}
           renderItem={({ item }) => (
-            <TouchableOpacity style={[st.chRow, cur && cur.stream_id === item.stream_id && { borderColor: C.red }]} onPress={() => select(item)} onLongPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean })}>
+            <TouchableOpacity style={[st.chRow, cur && cur.stream_id === item.stream_id && { borderColor: C.red }]} onPress={() => select(item)} onLongPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean, kind: 'live' })}>
               <Logo uri={item.stream_icon} name={item.clean} size={52} />
               <Text style={[st.h3, { flex: 1, marginHorizontal: 12 }]} numberOfLines={1}>{item.clean}</Text>
+              {+item.tv_archive === 1 && <Ionicons name="time-outline" size={16} color={C.dim} />}
               <TouchableOpacity onPress={() => toggleFav('live', item.stream_id, item)} style={{ padding: 8 }}>
                 <Ionicons name={isFav(item) ? 'heart' : 'heart-outline'} size={22} color={isFav(item) ? C.red : '#fff'} />
               </TouchableOpacity>
@@ -872,6 +1326,8 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         />
       )}
 
+      {guide && list && <GuideModal acc={acc} channels={list} rems={rems} setRems={setRems} onClose={() => setGuide(false)} onPlay={(p) => { setGuide(false); openPlayer(p); }} />}
+      {archive && <ArchiveModal acc={acc} ch={archive} onClose={() => setArchive(null)} onPlay={(p) => { setArchive(null); setCur(null); openPlayer(p); }} />}
       <Modal visible={manage} animationType="slide" onRequestClose={() => setManage(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
           <View style={st.header}>
@@ -978,7 +1434,7 @@ function Chips({ value, onChange, options }) {
   );
 }
 
-function MyList({ fav, setStatus, toggleFav, openDetail }) {
+function MyList({ fav, setStatus, toggleFav, openDetail, newEps }) {
   const [type, setType] = useState('all');
   const [region, setRegion] = useState('all');
   const [status, setStatusF] = useState('all');
@@ -1011,13 +1467,14 @@ function MyList({ fav, setStatus, toggleFav, openDetail }) {
         ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>قائمتك فاضية. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
         renderItem={({ item: x }) => (
           <Poster item={x.item} type={x.type} w={colW} onPress={() => openDetail({ type: x.type, item: x.item })}
-            badge={
+            badge={<>
+              {x.type === 'series' && newEps && newEps.has(x.id) && <View style={{ position: 'absolute', bottom: 6, left: 6, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>حلقة جديدة</Text></View>}
               <TouchableOpacity style={[st.statusBadge, { backgroundColor: x.status === 'watched' ? C.green : 'rgba(0,0,0,0.75)' }]}
                 onPress={() => setStatus(x.type, x.id, x.item, x.status === 'watched' ? 'later' : 'watched')}
                 onLongPress={() => Alert.alert('إزالة', `إزالة ${x.item.clean} من قائمتي؟`, [{ text: 'إلغاء' }, { text: 'إزالة', style: 'destructive', onPress: () => toggleFav(x.type, x.id, x.item) }])}>
                 <Ionicons name={x.status === 'watched' ? 'checkmark' : 'time-outline'} size={16} color="#fff" />
               </TouchableOpacity>
-            } />
+            </>} />
         )} />
     </SafeAreaView>
   );
@@ -1036,12 +1493,14 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey }) {
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
   const [cast, setCast] = useState(null);
   const id = idOf(type, item);
+  const [trailer, setTrailer] = useState(null);
+  useEffect(() => { if (type === 'series' && markSeen) markSeen(id); }, []);
   useEffect(() => {
     if (type === 'movie') api(acc, 'get_vod_info', `&vod_id=${id}`).then((r) => setInfo(r || {})).catch(() => setInfo({}));
     else api(acc, 'get_series_info', `&series_id=${id}`).then((r) => { setInfo(r || {}); const ss = Object.keys((r && r.episodes) || {}); setSeason(ss[0]); }).catch(() => setInfo({}));
@@ -1074,6 +1533,11 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
         if (!tid) return;
         const [det, ext] = await Promise.all([tmdb(tmdbKey, `/${kind}/${tid}`), tmdb(tmdbKey, `/${kind}/${tid}/external_ids`)]);
         ids.current = { tid, imdb: (ext && ext.imdb_id) || (det && det.imdb_id) };
+        tmdb(tmdbKey, `/${kind}/${tid}/videos`, '&include_video_language=ar,en,null').then((v) => {
+          const vids = ((v && v.results) || []).filter((x) => x.site === 'YouTube');
+          const tr = vids.find((x) => x.type === 'Trailer') || vids.find((x) => x.type === 'Teaser') || vids[0];
+          if (tr) setTrailer((old) => old || tr.key);
+        }).catch(() => {});
         if (omdbKey && ids.current.imdb) {
           const o = await omdb(omdbKey, `&i=${ids.current.imdb}`);
           if (o && o.imdbRating && o.imdbRating !== 'N/A') { setRate({ src: 'IMDb', v: o.imdbRating, votes: o.imdbVotes }); return; }
@@ -1109,18 +1573,31 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   const entry = (fav[type] || {})[id];
   const episodes = (info && info.episodes && season && info.episodes[season]) || [];
   const tech = techOf(i);
+  useEffect(() => { const yt = i.youtube_trailer || (info && info.info && info.info.youtube_trailer); if (yt) setTrailer(String(yt).replace(/.*[?&]v=|.*youtu\.be\//, '')); }, [info]);
 
   const playMovie = () => {
     const ext = (info && info.movie_data && info.movie_data.container_extension) || item.container_extension;
     const key = 'm' + id;
-    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech }, resume: (prog[key] || {}).pos || 0 });
+    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, kind: 'movie', region: item.region, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region, base: { type: 'movie', title: item.clean } }, resume: (prog[key] || {}).pos || 0 });
   };
-  const playEp = (ep) => {
+  // يبني بيانات الحلقة مع رابط "الحلقة التالية" (نفس الموسم أو أول حلقة بالموسم اللي بعده)
+  const mkEp = (sKey, idx) => {
+    const eps = (info && info.episodes) || {};
+    const list = eps[sKey] || [];
+    const ep = list[idx];
+    if (!ep) return null;
     const key = 'e' + ep.id;
-    const title = `${item.clean} - م${season} ح${ep.episode_num}`;
+    const title = `${item.clean} - م${sKey} ح${ep.episode_num}`;
     const t = techOf(ep.info);
-    openPlayer({ url: epUrl(acc, ep.id, ep.container_extension), title, key, tech: t, meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t }, resume: (prog[key] || {}).pos || 0 });
+    const sKeys = Object.keys(eps);
+    const next = () => (idx + 1 < list.length ? mkEp(sKey, idx + 1) : (sKeys[sKeys.indexOf(sKey) + 1] ? mkEp(sKeys[sKeys.indexOf(sKey) + 1], 0) : null));
+    return {
+      url: epUrl(acc, ep.id, ep.container_extension), title, key, tech: t, kind: 'series', region: item.region, subKey: 's' + id, next,
+      meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean } },
+      resume: (prog[key] || {}).pos || 0,
+    };
   };
+  const playEp = (ep) => { const p = mkEp(season, episodes.indexOf(ep)); if (p) openPlayer(p); };
   useEffect(() => { if (x.autoplay && info && type === 'movie') playMovie(); }, [info]);
 
   return (
@@ -1161,6 +1638,11 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                 <Ionicons name={entry && entry.status === 'watched' ? 'eye' : 'eye-outline'} size={18} color="#fff" /><Text style={st.btnTxt}> شاهدته</Text>
               </TouchableOpacity>
             </View>
+            {!!trailer && (
+              <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => Linking.openURL(`https://www.youtube.com/watch?v=${trailer}`)}>
+                <Ionicons name="logo-youtube" size={18} color="#ff0000" /><Text style={st.btnTxt}> مشاهدة الإعلان</Text>
+              </TouchableOpacity>
+            )}
             {!info && <ActivityIndicator color={C.red} />}
             {!!(i.plot || i.description) && <Text style={{ color: '#ccc', lineHeight: 21 }}>{i.plot || i.description}</Text>}
             {!!i.director && <Text style={{ color: C.dim, marginTop: 8 }}>إخراج: {i.director}</Text>}
@@ -1282,7 +1764,8 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
 }
 
 // ───────── الأنماط ─────────
-const st = StyleSheet.create({
+const makeStyles = () => StyleSheet.create({
+  floatBtn: { position: 'absolute', right: 30, backgroundColor: 'rgba(20,22,28,0.92)', borderWidth: 1, borderColor: '#fff', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 16 },
   h1: { color: '#fff', fontSize: 30, fontWeight: '900' },
   h2: { color: '#fff', fontSize: 21, fontWeight: '800' },
   h3: { color: '#fff', fontSize: 16, fontWeight: '700' },
@@ -1315,3 +1798,5 @@ const st = StyleSheet.create({
   sheetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: '#232836' },
   sheetTxt: { color: '#fff', fontSize: 16, flex: 1 },
 });
+let st = makeStyles();
+function applyAccent(c) { if (c && C.red !== c) { C.red = c; st = makeStyles(); } }
