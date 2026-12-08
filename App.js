@@ -6,7 +6,8 @@ import {
   ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert, SafeAreaView,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { VLCPlayer } from 'react-native-vlc-media-player';
+// نستورد المشغّل وحده، لأن باقي المكتبة يحمّل أدوات قديمة تسبب إغلاق التطبيق
+import VLCPlayer from 'react-native-vlc-media-player/VLCPlayer';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -58,8 +59,38 @@ function usePersist(key, init) {
   return [v, set, loaded];
 }
 
+// ───────── عرض الأخطاء بدل إغلاق التطبيق ─────────
+let lastFatal = null; const fatalListeners = new Set();
+if (global.ErrorUtils) {
+  const prev = global.ErrorUtils.getGlobalHandler();
+  global.ErrorUtils.setGlobalHandler((e, isFatal) => {
+    lastFatal = String((e && (e.stack || e.message)) || e);
+    fatalListeners.forEach((f) => f(lastFatal));
+    if (!isFatal && prev) prev(e, isFatal);
+  });
+}
+function ErrorScreen({ msg }) {
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: '#200' }} contentContainerStyle={{ padding: 24, paddingTop: 70 }}>
+      <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800', marginBottom: 12 }}>صار خطأ — صوّر الشاشة وابعتها</Text>
+      <Text selectable style={{ color: '#fcc', fontSize: 12 }}>{msg}</Text>
+    </ScrollView>
+  );
+}
+class Boundary extends React.Component {
+  constructor(p) { super(p); this.state = { err: lastFatal }; }
+  componentDidMount() { this.l = (m) => this.setState({ err: m }); fatalListeners.add(this.l); }
+  componentWillUnmount() { fatalListeners.delete(this.l); }
+  static getDerivedStateFromError(e) { return { err: String((e && (e.stack || e.message)) || e) }; }
+  render() { return this.state.err ? <ErrorScreen msg={this.state.err} /> : this.props.children; }
+}
+
 // ───────── التطبيق ─────────
 export default function App() {
+  return <Boundary><Root /></Boundary>;
+}
+
+function Root() {
   const [accounts, setAccounts, l1] = usePersist('accounts', []);
   const [activeId, setActiveId, l2] = usePersist('activeId', null);
   const [adding, setAdding] = useState(false);
