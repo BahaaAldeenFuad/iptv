@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "IPTV",
+    "slug": "iptv",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": false,
+    "backgroundColor": "#0a0c11",
+    "ios": {
+      "bundleIdentifier": "com.bahaa.iptv",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true },
+        "UIBackgroundModes": ["audio"],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "plugins": [
+      ["react-native-vlc-media-player", { "ios": { "includeVLCKit": false } }]
+    ]
+  }
+}
