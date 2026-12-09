@@ -29,7 +29,7 @@ jobs:
           cp pop.wav open.wav app/ 2>/dev/null || true
           cd app
           npm install
-          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio expo-asset react-native-view-shot
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio expo-asset react-native-view-shot expo-battery expo-keep-awake
           npm install react-native-vlc-media-player@1.0.98 expo-quick-actions@6.0.0 react-native-volume-manager@2.2.0 react-native-music-control@1.4.1
           cp ../app.json app.json
 
