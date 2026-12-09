@@ -48,7 +48,8 @@
         {
           "faceIDPermission": "لفتح ملفك الشخصي بأمان"
         }
-      ]
+      ],
+      "expo-quick-actions"
     ],
     "icon": "./icon.png",
     "splash": {
