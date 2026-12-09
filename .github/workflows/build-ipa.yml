@@ -25,10 +25,11 @@ jobs:
           cp App.js app/App.js
           cp index.js app/index.js
           cp icon.png app/icon.png
+          cp -R sfx app/sfx
           cd app
           npm install
-          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication
-          npm install react-native-vlc-media-player@1.0.98 expo-quick-actions@6.0.0 react-native-volume-manager@2.2.0
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio react-native-view-shot
+          npm install react-native-vlc-media-player@1.0.98 expo-quick-actions@6.0.0 react-native-volume-manager@2.2.0 react-native-music-control@1.4.1
           cp ../app.json app.json
 
       - name: Generate iOS project
