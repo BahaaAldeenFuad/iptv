@@ -39,6 +39,7 @@ const tmdbImg = (p, size = 'w185') => (p ? `https://image.tmdb.org/t/p/${size}${
 // ───────── تنظيف الأسماء والتصنيف ─────────
 const isSep = (n = '') => /^\s*[#=\-*]{3,}/.test(n);
 const isAr = (n = '') => /(^|[^A-Z])(AR|ARAB|ARABIC)([^A-Z]|$)|عرب/i.test(n);
+const isIndian = (n = '') => /hindi|india|bollywood|tamil|telugu|malayalam|kannada|punjabi|هندي|هندية|بوليود|(^|[^A-Z])IN\s*[|\-:]/i.test(n);
 const isAnime = (n = '') => /anime|انمي|أنمي|انيمي|كرتون|cartoon/i.test(n);
 function parseName(n = '') {
   // يشيل البادئات مثل "AR |" أو "4K-AR - " أو "DE| "
@@ -61,7 +62,17 @@ function b64(s) {
 const yearOf = (x) => String(x.year || (x.releaseDate || x.releasedate || '').slice(0, 4) || ((x.name || '').match(/\((\d{4})\)/) || [])[1] || '');
 const norm = (s = '') => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
 // هل الاسم بيقول إنه متوفر بالعربي؟
-const arLabel = (n = '') => (/AR[- _]?SUB|مترجم/i.test(n) ? 'مترجم عربي' : /(^|[^A-Z])(AR|ARAB|ARABIC)([^A-Z]|$)|عربي|مدبلج|دبلج/i.test(n) ? 'عربي' : '');
+// عمل عربي أصلي (اسمه بالعربي أو فئته عربية) — ما بنحط عليه شارة "مترجم"
+const ARAB_ORIG = /[\u0600-\u06FF]|مسلسلات عربية|arabic series|خليجي|مصري|سوري|لبناني|ramadan|رمضان/i;
+const isArabOrig = (x) => /[\u0600-\u06FF]/.test((x && x.name) || '') || ARAB_ORIG.test((x && x.cat) || '');
+// عمل أجنبي متوفر بالعربي: مترجم أو مدبلج
+const arLabel = (n = '') => {
+  if (/[\u0600-\u06FF]/.test(n.replace(/مترجم|مدبلج|عربي/g, ''))) return '';
+  if (/DUB|مدبلج|دبلج/i.test(n)) return 'مدبلج عربي';
+  if (/AR[- _]?SUB|مترجم|(^|[^A-Z])(AR|ARAB|ARABIC)([^A-Z]|$)|عربي/i.test(n)) return 'مترجم عربي';
+  return '';
+};
+const fmtSize = (b) => (!b ? '0 MB' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(0) + ' MB');
 const resLabel = (h) => (!h ? '' : h >= 2000 ? '4K' : h >= 1000 ? '1080p' : h >= 700 ? '720p' : h >= 560 ? '576p' : h + 'p');
 function fpsOf(r) { if (!r) return ''; const [a, b] = String(r).split('/').map(Number); const f = b ? a / b : a; return f ? `${Math.round(f * 100) / 100}fps` : ''; }
 function expiryText(ui) {
@@ -390,7 +401,7 @@ function prepare(lc, ls, vc, vs, sc, ss) {
     const cn = names[s.category_id] || '';
     const ar = isAr(cn) || isAr(s.name) || /[؀-ۿ]/.test(s.name) ? 1 : 0;
     const key = parseName(s.name).clean; // الاسم المنظّف: للبحث والمطابقة بس
-    return { ...s, clean: raw ? (s.name || '').trim() : key, key, cat: cn, ar, region: isAnime(cn) || isAnime(s.name) ? 'anime' : ar ? 'ar' : 'foreign' };
+    return { ...s, clean: raw ? (s.name || '').trim() : key, key, cat: cn, ar, region: isAnime(cn) || isAnime(s.name) ? 'anime' : isIndian(cn) || isIndian(s.name) ? 'indian' : ar ? 'ar' : 'foreign' };
   };
   const arFirst = (l) => l.sort((a, b) => b.ar - a.ar);
   const live = arFirst(arr(ls).filter((s) => !isSep(s.name)).map(mark(catNames(lc))));
@@ -422,16 +433,69 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [quick, setQuick] = useState(null);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [myRates, setMyRates] = usePersist('myrate_' + pk, {});
+  // ───── التحميل للمشاهدة بدون نت ─────
+  const [dls, setDls, dlLoaded] = usePersist('downloads_' + acc.id, []);
+  const jobs = useRef({});
+  useEffect(() => { if (dlLoaded) setDls((l) => l.map((x) => (x.status === 'downloading' ? { ...x, status: 'paused' } : x))); }, [dlLoaded]);
+  const updDl = (id, patch) => setDls((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const runDl = (id, url, file, resumeData) => {
+    let last = 0;
+    const job = FileSystem.createDownloadResumable(url, file, { headers: { 'User-Agent': UA }, sessionType: FileSystem.FileSystemSessionType.BACKGROUND }, (pr) => {
+      const now = Date.now(); if (now - last < 1000) return; last = now;
+      const total = pr.totalBytesExpectedToWrite;
+      updDl(id, { progress: total > 0 ? pr.totalBytesWritten / total : 0, size: total, got: pr.totalBytesWritten });
+    }, resumeData || undefined);
+    jobs.current[id] = job;
+    (resumeData ? job.resumeAsync() : job.downloadAsync()).then((r) => {
+      if (!r) return; // انوقف مؤقتاً
+      if (r.status && r.status >= 400) throw new Error('HTTP ' + r.status);
+      updDl(id, { status: 'done', progress: 1, resumeData: null });
+      delete jobs.current[id];
+    }).catch((e) => {
+      if (jobs.current[id] && jobs.current[id].__stop) return;
+      updDl(id, { status: 'error', error: String(e.message || e) });
+      delete jobs.current[id];
+    });
+  };
+  const dl = {
+    list: dls,
+    get: (id) => dls.find((x) => x.id === id),
+    start: async (it) => {
+      await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory + 'dl/', { intermediates: true }).catch(() => {});
+      const file = FileSystem.documentDirectory + 'dl/' + it.id + '.' + (it.ext || 'mp4');
+      setDls((l) => [{ ...it, file, status: 'downloading', progress: 0, size: 0, got: 0, addedAt: Date.now() }, ...l.filter((x) => x.id !== it.id)]);
+      runDl(it.id, it.url, file, null);
+    },
+    pause: async (id) => {
+      const j = jobs.current[id]; if (!j) return updDl(id, { status: 'paused' });
+      j.__stop = true;
+      try { const sv = await j.pauseAsync(); updDl(id, { status: 'paused', resumeData: sv && sv.resumeData }); } catch (e) { updDl(id, { status: 'paused' }); }
+      delete jobs.current[id];
+    },
+    resume: (x) => { updDl(x.id, { status: 'downloading', error: null }); runDl(x.id, x.url, x.file, x.resumeData); },
+    remove: async (x) => {
+      const j = jobs.current[x.id];
+      if (j) { j.__stop = true; try { await j.pauseAsync(); } catch (e) {} delete jobs.current[x.id]; }
+      FileSystem.deleteAsync(x.file, { idempotent: true }).catch(() => {});
+      setDls((l) => l.filter((z) => z.id !== x.id));
+    },
+  };
   const [myTopRaw, setMyTopRaw] = usePersist('mytop_' + pk, {});
   // كل قائمة توب لحالها: أفلام عربي، أفلام أجنبي، أفلام انمي، ونفسها للمسلسلات
+  const splitAll = (o) => {
+    if (!o || !o.all) return o;
+    const n = { ...o }; delete n.all;
+    o.all.forEach((x) => { const k = x.type + '_all'; n[k] = [...(n[k] || []), x]; });
+    return n;
+  };
   const myTop = useMemo(() => {
-    if (!Array.isArray(myTopRaw)) return myTopRaw || {};
+    if (!Array.isArray(myTopRaw)) return splitAll(myTopRaw || {});
     const o = {}; myTopRaw.forEach((x) => { const k = topKey(x.type, x.item && x.item.region); (o[k] = o[k] || []).push(x); }); return o;
   }, [myTopRaw]);
   const setMyTop = (fn) => setMyTopRaw((old) => {
     let cur = old;
     if (Array.isArray(old)) { cur = {}; old.forEach((x) => { const k = topKey(x.type, x.item && x.item.region); (cur[k] = cur[k] || []).push(x); }); }
-    return fn(cur || {});
+    return fn(splitAll(cur || {}));
   });
   global.__tmdbKey = tmdbKey; global.__kids = !!profile.kids; global.__quick = setQuick;
   const setMyRate = (k, v) => setMyRates((m) => ({ ...m, [k]: { ...v, at: Date.now() } }));
@@ -586,7 +650,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
 
   const actorEl = actor ? <ActorModal {...{ d, tmdbKey }} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => { setDetail(null); later(() => setDetail(x)); }); }} /> : null;
   const playerEl = player ? <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} /> : null;
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, myTop, setMyTop };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, myTop, setMyTop, dl };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
@@ -685,6 +749,7 @@ function StatsModal({ stats, onClose }) {
           <Text style={[st.h2, { marginTop: 22 }]}>حسب التصنيف</Text>
           <Bar label="🌙 عربي" v={region.ar} all={tot(region)} color={C.gold} />
           <Bar label="🌍 أجنبي" v={region.foreign} all={tot(region)} color="#8e24aa" />
+          <Bar label="🇮🇳 هندي" v={region.indian} all={tot(region)} color="#fb8c00" />
           <Bar label="🍥 انمي" v={region.anime} all={tot(region)} color="#00acc1" />
           <Bar label="📡 مباشر" v={region.live} all={tot(region)} color={C.green} />
         </ScrollView>
@@ -1084,16 +1149,25 @@ const matchLocal = (d, list) => {
 };
 
 function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdbKey, onSearch, stats }) {
-  const hero = useMemo(() => {
-    const mv = [...d.movies].sort((a, b) => (+b.added || 0) - (+a.added || 0));
-    const sr = [...d.series].sort((a, b) => (+b.last_modified || 0) - (+a.last_modified || 0));
-    const arM = mv.filter((x) => arLabel(x.name)).slice(0, 6);
-    const arS = sr.filter((x) => arLabel(x.name)).slice(0, 6);
-    const m = arM.length ? arM : mv.slice(0, 6); const s2 = arS.length ? arS : sr.slice(0, 6);
-    const out = []; for (let k = 0; k < 6; k++) { if (m[k]) out.push(m[k]); if (s2[k]) out.push(s2[k]); }
-    return out;
-  }, [d]);
   const [trending, setTrending] = useState([]);
+  // البانر: أجنبي مترجم/مدبلج عربي، جديد (هالسنة أو اللي قبلها)، والأولوية للرائج عالمياً ثم الأعلى تقييماً
+  const hero = useMemo(() => {
+    const yNow = new Date().getFullYear();
+    const ok = (x) => !isArabOrig(x) && !!arLabel(x.name);
+    const fresh = (x) => (+yearOf(x) || 0) >= yNow - 1;
+    const key = (x) => (x.series_id ? 's' + x.series_id : 'm' + x.stream_id);
+    const seen = new Set(); const out = [];
+    const add = (x) => { if (x && !seen.has(key(x)) && out.length < 12) { seen.add(key(x)); out.push(x); } };
+    // ١) الرائج هالأسبوع (مشهور) وجديد
+    trending.map((t) => t.item).filter((x) => ok(x) && fresh(x)).forEach(add);
+    // ٢) الجديد اللي انضاف حديثاً، مرتّب حسب التقييم، بالتناوب أفلام ومسلسلات
+    const newest = (l, f) => [...l].filter((x) => ok(x) && fresh(x)).sort((a, b) => (+b[f] || 0) - (+a[f] || 0)).slice(0, 40).sort((a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0));
+    const m = newest(d.movies, 'added'); const s2 = newest(d.series, 'last_modified');
+    for (let k = 0; k < 12; k++) { add(m[k]); add(s2[k]); }
+    // ٣) احتياط: أي جديد مترجم
+    if (out.length < 6) [...d.movies].filter(ok).sort((a, b) => (+b.added || 0) - (+a.added || 0)).slice(0, 10).forEach(add);
+    return out;
+  }, [d, trending]);
   const [because, setBecause] = useState(null);
   const [mood, setMood] = useState(null);
   const [moodList, setMoodList] = useState([]);
@@ -1689,7 +1763,67 @@ function Chips({ value, onChange, options }) {
 }
 
 const topKey = (type, region) => `${type}_${region || 'foreign'}`;
-const TOP_LISTS = [['movie_ar', '🎬 أفلام عربي'], ['movie_foreign', '🎬 أفلام أجنبي'], ['movie_anime', '🎬 أفلام انمي'], ['series_ar', '📺 مسلسلات عربي'], ['series_foreign', '📺 مسلسلات أجنبي'], ['series_anime', '📺 مسلسلات انمي']];
+const TOP_LISTS = [['movie_all', '🌟 توب كل الأفلام'], ['series_all', '🌟 توب كل المسلسلات'], ['movie_ar', '🎬 أفلام عربي'], ['movie_foreign', '🎬 أفلام أجنبي'], ['movie_indian', '🎬 أفلام هندي'], ['movie_anime', '🎬 أفلام انمي'], ['series_ar', '📺 مسلسلات عربي'], ['series_foreign', '📺 مسلسلات أجنبي'], ['series_indian', '📺 مسلسلات هندي'], ['series_anime', '📺 مسلسلات انمي']];
+
+// ───────── التحميل ─────────
+function dlStatusText(x) {
+  if (!x) return '';
+  if (x.status === 'done') return `✅ محمّل · ${fmtSize(x.size)}`;
+  if (x.status === 'error') return '⚠️ فشل التحميل';
+  const pct = Math.round((x.progress || 0) * 100);
+  return `${x.status === 'paused' ? '⏸ موقوف' : '⬇️ عم يتحمّل'} ${pct}%${x.size ? ` · ${fmtSize(x.got)} / ${fmtSize(x.size)}` : ''}`;
+}
+function DlButton({ dl, id, make }) {
+  const x = dl.get(id);
+  const press = () => {
+    if (!x) return dl.start(make());
+    if (x.status === 'downloading') return dl.pause(id);
+    if (x.status === 'paused' || x.status === 'error') return dl.resume(x);
+    Alert.alert('محمّل', 'بدك تحذف الملف المحمّل من الجوال؟', [{ text: 'لا' }, { text: 'احذف', style: 'destructive', onPress: () => dl.remove(x) }]);
+  };
+  return (
+    <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, x && x.status === 'done' && { backgroundColor: C.green }]} onPress={press}>
+      <Ionicons name={!x ? 'cloud-download-outline' : x.status === 'done' ? 'checkmark-done' : x.status === 'downloading' ? 'pause' : 'play'} size={18} color="#fff" />
+      <Text style={st.btnTxt}> {!x ? 'تحميل للمشاهدة بدون نت' : dlStatusText(x)}</Text>
+    </TouchableOpacity>
+  );
+}
+function DlIcon({ dl, id, make }) {
+  const x = dl.get(id);
+  const press = () => { if (!x) dl.start(make()); else if (x.status === 'downloading') dl.pause(id); else if (x.status !== 'done') dl.resume(x); };
+  return (
+    <TouchableOpacity onPress={press} hitSlop={10} style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <Ionicons name={!x ? 'cloud-download-outline' : x.status === 'done' ? 'checkmark-circle' : x.status === 'downloading' ? 'pause-circle' : 'play-circle'} size={18} color={x && x.status === 'done' ? C.green : '#fff'} />
+      {x && x.status !== 'done' && <Text style={{ color: C.dim, fontSize: 11, marginLeft: 3 }}>{Math.round((x.progress || 0) * 100)}%</Text>}
+    </TouchableOpacity>
+  );
+}
+function DownloadsView({ dl, openPlayer }) {
+  const [free, setFree] = useState(null);
+  useEffect(() => { FileSystem.getFreeDiskStorageAsync().then(setFree).catch(() => {}); }, [dl.list.length]);
+  const used = dl.list.filter((x) => x.status === 'done').reduce((a, x) => a + (x.size || 0), 0);
+  return (
+    <FlatList data={dl.list} keyExtractor={(x) => x.id} contentContainerStyle={{ paddingBottom: 120 }}
+      ListHeaderComponent={<Text style={{ color: C.dim, marginHorizontal: 16, marginBottom: 8 }}>المحمّل: {fmtSize(used)}{free != null ? ` · المساحة الفاضية بالجوال: ${fmtSize(free)}` : ''}</Text>}
+      ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>ما في تحميلات. افتح فيلم واضغط "تحميل للمشاهدة بدون نت"، أو زر ⬇️ جنب أي حلقة.</Text>}
+      renderItem={({ item: x }) => (
+        <View style={[st.catRow, { paddingVertical: 10 }]}>
+          <TouchableOpacity disabled={x.status !== 'done'} onPress={() => openPlayer({ ...(x.play || {}), url: x.file, title: (x.play && x.play.title) || x.title })}>
+            <Image source={{ uri: x.image }} style={{ width: 54, height: 78, borderRadius: 8, backgroundColor: C.card2 }} />
+            {x.status === 'done' && <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="play-circle" size={30} color="#fff" /></View>}
+          </TouchableOpacity>
+          <View style={{ flex: 1, marginHorizontal: 10 }}>
+            <Text style={st.h3} numberOfLines={2}>{x.title}</Text>
+            <Text style={{ color: x.status === 'error' ? C.red : C.dim, fontSize: 12, marginTop: 4 }}>{dlStatusText(x)}</Text>
+            {x.status !== 'done' && <View style={[st.progBg, { marginTop: 8 }]}><View style={[st.progFg, { width: `${Math.round((x.progress || 0) * 100)}%` }]} /></View>}
+          </View>
+          {x.status === 'downloading' && <TouchableOpacity onPress={() => dl.pause(x.id)} style={{ padding: 6 }}><Ionicons name="pause" size={22} color="#fff" /></TouchableOpacity>}
+          {(x.status === 'paused' || x.status === 'error') && <TouchableOpacity onPress={() => dl.resume(x)} style={{ padding: 6 }}><Ionicons name="refresh" size={22} color="#fff" /></TouchableOpacity>}
+          <TouchableOpacity onPress={() => Alert.alert('حذف', `حذف "${x.title}" من الجوال؟`, [{ text: 'إلغاء' }, { text: 'حذف', style: 'destructive', onPress: () => dl.remove(x) }])} style={{ padding: 6 }}><Ionicons name="trash-outline" size={20} color={C.dim} /></TouchableOpacity>
+        </View>
+      )} />
+  );
+}
 
 function NavPick({ label, value, options, onChange }) {
   const [open, setOpen] = useState(false);
@@ -1718,16 +1852,18 @@ function NavPick({ label, value, options, onChange }) {
   );
 }
 
-function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop, setMyTop }) {
+function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, myRates, myTop, setMyTop, dl }) {
   const [mode, setMode] = useState('list');
   const [type, setType] = useState('all');
   const [region, setRegion] = useState('all');
   const [status, setStatusF] = useState('all');
   const [sort, setSort] = useState('added');
+  // نجيب التصنيف المحدّث من المكتبة (العناصر القديمة بقائمتي ما كان فيها تصنيف هندي)
+  const fresh = useMemo(() => { const m = new Map(); d.movies.forEach((x) => m.set('movie' + x.stream_id, x)); d.series.forEach((x) => m.set('series' + x.series_id, x)); return m; }, [d]);
   const all = useMemo(() => [
     ...Object.entries(fav.movie || {}).map(([id, v]) => ({ id, type: 'movie', ...v })),
     ...Object.entries(fav.series || {}).map(([id, v]) => ({ id, type: 'series', ...v })),
-  ].filter((x) => x.item), [fav]);
+  ].filter((x) => x.item).map((x) => ({ ...x, item: fresh.get(x.type + x.id) || x.item })), [fav, fresh]);
   const list = useMemo(() => {
     const l = all.filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region) && (status === 'all' || (x.status || 'later') === status));
     const by = {
@@ -1749,20 +1885,20 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop,
     <SafeAreaView style={{ flex: 1 }}>
       <View style={st.header}>
         <View style={{ flexDirection: 'row', backgroundColor: C.card, borderRadius: 22, padding: 4 }}>
-          {[['list', '🔖 قائمتي'], ['top', '🏆 توبي']].map(([k, l]) => (
-            <TouchableOpacity key={k} onPress={() => setMode(k)} style={{ paddingVertical: 8, paddingHorizontal: 16, borderRadius: 18, backgroundColor: mode === k ? C.red : 'transparent' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
+          {[['list', '🔖 قائمتي'], ['top', '🏆 توبي'], ['dl', '⬇️ تحميلات']].map(([k, l]) => (
+            <TouchableOpacity key={k} onPress={() => setMode(k)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 18, backgroundColor: mode === k ? C.red : 'transparent' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
           ))}
         </View>
-        <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : top.length} عنصر</Text>
+        <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : mode === 'top' ? top.length : dl.list.length}</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
         {mode === 'top' && <NavPick label="القائمة" value={topList} onChange={setTopList} options={TOP_LISTS.map(([k, l]) => [k, `${l} (${((myTop || {})[k] || []).length})`])} />}
         {mode === 'list' && <NavPick label="النوع" value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />}
-        {mode === 'list' && <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />}
+        {mode === 'list' && <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['indian', '🇮🇳 هندي'], ['anime', '🍥 انمي']]} />}
         {mode === 'list' && <NavPick label="الحالة" value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />}
         {mode === 'list' && <NavPick label="الترتيب" value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />}
       </ScrollView>
-      {mode === 'top' ? (
+      {mode === 'dl' ? <DownloadsView dl={dl} openPlayer={openPlayer} /> : mode === 'top' ? (
         <FlatList data={top} keyExtractor={(x) => x.type + x.id} contentContainerStyle={{ paddingBottom: 120 }}
           ListHeaderComponent={<Text style={[st.h2, { marginHorizontal: 16, marginBottom: 6 }]}>🏆 توب {(TOP_LISTS.find(([k]) => k === topList) || [])[1]}</Text>}
           ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>هالقائمة فاضية. افتح أي فيلم أو مسلسل واضغط "🏆 توبي" لتضيفه، وبعدين رتّبه من هون.</Text>}
@@ -2347,7 +2483,7 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate, myTop, setMyTop }) {
+function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate, myTop, setMyTop, dl }) {
   const { type, item } = x;
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
@@ -2431,12 +2567,17 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   const tk = topKey(type, item.region);
   const inTop = ((myTop || {})[tk] || []).some((z) => z.type === type && String(z.id) === String(id));
   const topName = ((TOP_LISTS.find(([k]) => k === tk) || [])[1] || '').replace(/^\S+\s/, '');
+  const ak = type + '_all';
+  const inAll = ((myTop || {})[ak] || []).some((z) => z.type === type && String(z.id) === String(id));
+  const allPos = ((myTop || {})[ak] || []).findIndex((z) => z.type === type && String(z.id) === String(id)) + 1;
+  const allName = type === 'movie' ? 'كل الأفلام' : 'كل المسلسلات';
   useEffect(() => { const yt = i.youtube_trailer || (info && info.info && info.info.youtube_trailer); if (yt) setTrailer(String(yt).replace(/.*[?&]v=|.*youtu\.be\//, '')); }, [info]);
 
   const playMovie = () => {
     const ext = (info && info.movie_data && info.movie_data.container_extension) || item.container_extension;
     const key = 'm' + id;
-    openPlayer({ url: vodUrl(acc, id, ext), title: item.clean, key, tech, kind: 'movie', region: item.region, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region, base: { type: 'movie', title: item.clean, q: item.key || item.clean } }, resume: (prog[key] || {}).pos || 0 });
+    const local = dl && dl.get('m' + id);
+    openPlayer({ url: local && local.status === 'done' ? local.file : vodUrl(acc, id, ext), title: item.clean, key, tech, kind: 'movie', region: item.region, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region, base: { type: 'movie', title: item.clean, q: item.key || item.clean } }, resume: (prog[key] || {}).pos || 0 });
   };
   // يبني بيانات الحلقة مع رابط "الحلقة التالية" (نفس الموسم أو أول حلقة بالموسم اللي بعده)
   const mkEp = (sKey, idx) => {
@@ -2450,10 +2591,16 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
     const sKeys = Object.keys(eps);
     const next = () => (idx + 1 < list.length ? mkEp(sKey, idx + 1) : (sKeys[sKeys.indexOf(sKey) + 1] ? mkEp(sKeys[sKeys.indexOf(sKey) + 1], 0) : null));
     return {
-      url: epUrl(acc, ep.id, ep.container_extension), title, key, tech: t, kind: 'series', region: item.region, subKey: 's' + id, next,
+      url: (() => { const lo = dl && dl.get('e' + ep.id); return lo && lo.status === 'done' ? lo.file : epUrl(acc, ep.id, ep.container_extension); })(), title, key, tech: t, kind: 'series', region: item.region, subKey: 's' + id, next,
       meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean, q: item.key || item.clean } },
       resume: (prog[key] || {}).pos || 0,
     };
+  };
+  const epDl = (ep) => {
+    const title = `${item.clean} - م${season} ح${ep.episode_num}`;
+    const t = techOf(ep.info);
+    return { id: 'e' + ep.id, title, image: (ep.info && ep.info.movie_image) || poster, type: 'series', url: epUrl(acc, ep.id, ep.container_extension), ext: ep.container_extension || 'mp4',
+      play: { title, key: 'e' + ep.id, kind: 'series', region: item.region, tech: t, subKey: 's' + id, meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region } } };
   };
   const playEp = (ep) => { const p = mkEp(season, episodes.indexOf(ep)); if (p) openPlayer(p); };
   useEffect(() => { if (x.autoplay && info && type === 'movie') playMovie(); }, [info]);
@@ -2502,8 +2649,12 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                 <Ionicons name={entry && entry.status === 'watched' ? 'eye' : 'eye-outline'} size={18} color="#fff" /><Text style={st.btnTxt}> شاهدته</Text>
               </TouchableOpacity>
             </View>
+            {type === 'movie' && dl && <DlButton dl={dl} id={'m' + id} make={() => ({ id: 'm' + id, title: item.clean, image: poster, type: 'movie', url: vodUrl(acc, id, (info && info.movie_data && info.movie_data.container_extension) || item.container_extension), ext: (info && info.movie_data && info.movie_data.container_extension) || item.container_extension || 'mp4', play: { title: item.clean, key: 'm' + id, kind: 'movie', region: item.region, tech, meta: { title: item.clean, image: bd || poster, ftype: 'movie', fid: id, tech, kind: 'movie', region: item.region } } })} />}
             <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, inTop && { backgroundColor: C.gold }]} onPress={() => setMyTop((t) => ({ ...t, [tk]: inTop ? (t[tk] || []).filter((z) => !(z.type === type && String(z.id) === String(id))) : [...(t[tk] || []), { type, id, item }] }))}>
               <Text style={[st.btnTxt, inTop && { color: '#000' }]}>🏆 {inTop ? `بتوب ${topName} (#${((myTop || {})[tk] || []).findIndex((z) => String(z.id) === String(id)) + 1})` : `ضيف لتوب ${topName}`}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, inAll && { backgroundColor: C.gold }]} onPress={() => setMyTop((t) => ({ ...t, [ak]: inAll ? (t[ak] || []).filter((z) => !(z.type === type && String(z.id) === String(id))) : [...(t[ak] || []), { type, id, item }] }))}>
+              <Text style={[st.btnTxt, inAll && { color: '#000' }]}>🌟 {inAll ? `بتوب ${allName} (#${allPos})` : `ضيف لتوب ${allName}`}</Text>
             </TouchableOpacity>
             {!!trailer && (
               <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => Linking.openURL(`https://www.youtube.com/watch?v=${trailer}`)}>
@@ -2538,6 +2689,15 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                     <TouchableOpacity key={s} onPress={() => setSeason(s)} style={[st.chip, season === s && st.chipOn]}><Text style={{ color: '#fff', fontWeight: '700' }}>الموسم {s}</Text></TouchableOpacity>
                   ))}
                 </ScrollView>
+                {dl && episodes.length > 0 && (
+                  <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => {
+                    const todo = episodes.filter((ep) => !dl.get('e' + ep.id));
+                    if (!todo.length) return Alert.alert('الموسم محمّل', 'كل حلقات هالموسم محمّلة أو عم تتحمّل.');
+                    Alert.alert('تحميل الموسم', `تحميل ${todo.length} حلقة من الموسم ${season}؟`, [{ text: 'إلغاء' }, { text: 'تحميل', onPress: () => todo.forEach((ep) => dl.start(epDl(ep))) }]);
+                  }}>
+                    <Ionicons name="cloud-download-outline" size={18} color="#fff" /><Text style={st.btnTxt}> حمّل الموسم {season}</Text>
+                  </TouchableOpacity>
+                )}
                 {episodes.map((ep) => {
                   const pr = prog['e' + ep.id];
                   return (
@@ -2549,6 +2709,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                       <View style={{ flex: 1, marginLeft: 12, justifyContent: 'center' }}>
                         <Text style={st.h3} numberOfLines={2}>{ep.episode_num}. {ep.title}</Text>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
+                          {dl && <DlIcon dl={dl} id={'e' + ep.id} make={() => epDl(ep)} />}
                           {epRates[+ep.episode_num] && <Text style={{ color: C.gold, fontSize: 12, fontWeight: '800' }}>{epRates[+ep.episode_num].src} ★ {epRates[+ep.episode_num].v}</Text>}
                           {!!(ep.info && ep.info.duration) && <Text style={{ color: C.dim, fontSize: 12 }}>{ep.info.duration}</Text>}
                         </View>
