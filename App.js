@@ -1570,7 +1570,12 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
   const h = (vinfo && vinfo.videoSize && vinfo.videoSize.height) || (tech && tech.height);
   const badges = [resLabel(h), tech && tech.fps, tech && tech.codec, rate !== 1 ? `${rate}x` : null, sleep ? '⏾' : null].filter(Boolean);
   const left = dur - t;
-  const showSkip = kind === 'series' && dur > 0 && t > 3 && t < 300 && !skipped;
+  // تخطّي المقدمة: يظهر بس ١٠ ثواني أول الحلقة، ولو كمّلت من نص الحلقة ما بيظهر
+  const skipFrom = useRef(null);
+  const skipWin = kind === 'series' && dur > 0 && t > 3 && t < 240 && !skipped;
+  if (skipWin && skipFrom.current == null) skipFrom.current = t;
+  const showSkip = skipWin && skipFrom.current < 120 && t - skipFrom.current < 10;
+  useEffect(() => { if (skipFrom.current != null && !skipped && t - skipFrom.current >= 10) setSkipped(true); }, [t]);
   const showNext = !!onNext && dur > 300 && left < 90 && left > 0 && !nextOff && sleep !== -1 && !epSheet;
 
   const pickSubFile = async () => {
