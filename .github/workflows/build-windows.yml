@@ -1,0 +1,68 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Create Expo project and export web
+        run: |
+          npx --yes create-expo-app@latest app --template blank@sdk-54 --no-install
+          cp App.js index.js icon.png metro.config.js app/
+          cp -r web-shims app/
+          cp sfx/*.wav app/ 2>/dev/null || true
+          cp pop.wav open.wav app/ 2>/dev/null || true
+          cd app
+          npm install
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio expo-asset react-native-view-shot react-dom react-native-web @expo/metro-runtime
+          npm install react-native-vlc-media-player@1.0.98 expo-quick-actions@6.0.0 react-native-volume-manager@2.2.0 react-native-music-control@1.4.1
+          npx expo export -p web
+          mkdir -p ../desktop/web
+          cp -r dist/* ../desktop/web/
+          cp ../icon.png ../desktop/web/icon.png
+          cp ../icon.png ../desktop/icon.png
+
+      - name: Download mpv
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(gh api repos/shinchiro/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("^mpv-x86_64-[0-9].*\\.7z$")) | .browser_download_url' | head -1)
+          echo "mpv: $URL"
+          curl -sL "$URL" -o mpv.7z
+          mkdir -p desktop/mpv
+          7z x mpv.7z -odesktop/mpv -y > /dev/null
+          ls desktop/mpv
+          test -f desktop/mpv/mpv.exe
+
+      - name: Build installer
+        run: |
+          cd desktop
+          npm install
+          npm run dist
+          ls -lh dist
+          cp dist/IPTV-Setup.exe "$GITHUB_WORKSPACE/IPTV-Setup.exe"
+
+      - name: Publish to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: IPTV (latest build)
+          make_latest: true
+          files: IPTV-Setup.exe
