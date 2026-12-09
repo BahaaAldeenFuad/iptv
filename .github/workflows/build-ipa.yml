@@ -25,10 +25,11 @@ jobs:
           cp App.js app/App.js
           cp index.js app/index.js
           cp icon.png app/icon.png
-          cp -R sfx app/sfx
+          cp sfx/*.wav app/ 2>/dev/null || true
+          cp pop.wav open.wav app/ 2>/dev/null || true
           cd app
           npm install
-          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio react-native-view-shot
+          npx expo install expo-linear-gradient @react-native-async-storage/async-storage @expo/vector-icons expo-font prop-types expo-screen-orientation expo-image-picker expo-document-picker expo-brightness expo-file-system expo-sharing expo-local-authentication expo-haptics expo-blur expo-audio expo-asset react-native-view-shot
           npm install react-native-vlc-media-player@1.0.98 expo-quick-actions@6.0.0 react-native-volume-manager@2.2.0 react-native-music-control@1.4.1
           cp ../app.json app.json
 
@@ -44,10 +45,17 @@ jobs:
           cd app/ios
           WS=$(ls -d *.xcworkspace | head -1)
           SCHEME="${WS%.xcworkspace}"
+          set -o pipefail
           xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath "$PWD/build/App.xcarchive" archive \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 50
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" > build.log 2>&1 || {
+              echo "===== BUILD ERRORS ====="
+              grep -E "error:|fatal error|ld: |Undefined symbol" build.log | sort -u | head -40
+              echo "===== LAST LINES ====="
+              tail -n 40 build.log
+              exit 1
+            }
           mkdir -p Payload
           cp -R build/App.xcarchive/Products/Applications/*.app Payload/
           echo "===== DIAG: app contents ====="
