@@ -446,6 +446,9 @@ const Pressable = Platform.OS === 'android' ? React.forwardRef(function FP(props
   return <RNPressable ref={ref} {...props} onFocus={(e) => { setF(true); props.onFocus && props.onFocus(e); }} onBlur={(e) => { setF(false); props.onBlur && props.onBlur(e); }} style={(st2) => { const b = typeof sty === 'function' ? sty(st2) : sty; return f ? [b, FOCUS_RING] : b; }} />;
 }) : RNPressable;
 const { width: W } = Dimensions.get('window');
+const BIG = W >= 800;
+const HERO_H = BIG ? Math.min(W * 0.42, 600) : W * 1.35;
+const DET_H = BIG ? Math.min(W * 0.45, 620) : W * 1.2;
 const COLS = W >= 1500 ? 8 : W >= 1100 ? 7 : W >= 800 ? 5 : 3;
 const C = { bg: '#0a0c11', card: '#161a23', card2: '#222836', red: '#e53935', txt: '#fff', dim: '#8b93a7', gold: '#f5c518', green: '#43a047' };
 
@@ -1406,7 +1409,7 @@ function TopProgress() {
 function TabBar({ tab, setTab }) {
   const tabs = [['home', 'home', 'الرئيسية'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات'], ['list', 'bookmark', 'قائمتي']];
   return (
-    <BlurView intensity={70} tint="dark" style={[st.tabBar, { overflow: 'hidden', backgroundColor: C.bg === '#000000' ? 'rgba(15,16,20,0.55)' : 'rgba(28,31,40,0.55)' }]}>
+    <BlurView intensity={70} tint="dark" style={[st.tabBar, BIG && { left: (W - 620) / 2, right: (W - 620) / 2 }, { overflow: 'hidden', backgroundColor: C.bg === '#000000' ? 'rgba(15,16,20,0.55)' : 'rgba(28,31,40,0.55)' }]}>
       {tabs.map(([k, ic, label]) => (
         <TouchableOpacity key={k} style={[st.tab, tab === k && st.tabOn]} onPress={() => setTab(k)}>
           <Ionicons name={tab === k ? ic : ic + '-outline'} size={21} color={tab === k ? C.red : '#fff'} />
@@ -2004,7 +2007,7 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
           getItemLayout={(_, i) => ({ length: W, offset: W * i, index: i })}
           onMomentumScrollEnd={(e) => setIdx(Math.round(e.nativeEvent.contentOffset.x / W))}
           renderItem={({ item, index }) => (
-            <View style={{ width: W, height: W * 1.35 }}>
+            <View style={{ width: W, height: HERO_H }}>
               <Image source={{ uri: item.series_id ? item.cover : item.stream_icon }} style={StyleSheet.absoluteFill} resizeMode="cover" />
               <LinearGradient colors={['rgba(10,12,17,0.5)', 'transparent', 'rgba(10,12,17,0.85)', C.bg]} locations={[0, 0.3, 0.75, 1]} style={StyleSheet.absoluteFill} />
               <View style={{ position: 'absolute', bottom: 40, width: '100%', alignItems: 'center', paddingHorizontal: 20 }}>
@@ -2104,7 +2107,7 @@ const Skel = ({ w, h, r = 12, style }) => <Animated.View style={[{ width: w, hei
 function HomeSkeleton() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <Skel w={W} h={W * 1.2} r={0} />
+      <Skel w={W} h={BIG ? HERO_H : W * 1.2} r={0} />
       {[0, 1, 2].map((k) => (
         <View key={k} style={{ marginTop: 24, paddingHorizontal: 16 }}>
           <Skel w={160} h={20} r={6} />
@@ -3858,7 +3861,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
         <LinearGradient colors={['transparent', C.bg]} locations={[0.2, 0.85]} style={StyleSheet.absoluteFill} />
         <Animated.ScrollView contentContainerStyle={{ paddingBottom: 60 }} scrollEventThrottle={16}
           onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: true })}>
-          <View style={{ width: W, height: W * 1.2 }}>
+          <View style={{ width: W, height: DET_H }}>
             <Image source={{ uri: bd }} style={StyleSheet.absoluteFill} resizeMode="cover" />
             <LinearGradient colors={['rgba(10,12,17,0.45)', 'transparent', 'rgba(10,12,17,0.55)', C.bg]} locations={[0, 0.22, 0.62, 1]} style={StyleSheet.absoluteFill} />
             <View style={{ position: 'absolute', left: 20, right: 20, bottom: 8 }}>
@@ -4017,10 +4020,10 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
           </View>
         </Animated.ScrollView>
         <SafeAreaView style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
-          <Animated.View pointerEvents="none" style={{ position: 'absolute', top: -60, left: 0, right: 0, bottom: -6, backgroundColor: C.bg, opacity: scrollY.interpolate({ inputRange: [W * 0.8, W * 1.05], outputRange: [0, 0.97], extrapolate: 'clamp' }) }} />
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', top: -60, left: 0, right: 0, bottom: -6, backgroundColor: C.bg, opacity: scrollY.interpolate({ inputRange: [DET_H * 0.67, DET_H * 0.875], outputRange: [0, 0.97], extrapolate: 'clamp' }) }} />
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 18, paddingTop: 6 }}>
             <TouchableOpacity onPress={onClose} style={[st.iconBtn, { width: 50, height: 50, borderRadius: 25 }]}><Ionicons name="chevron-back" size={28} color="#fff" /></TouchableOpacity>
-            <Animated.View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginHorizontal: 10, opacity: scrollY.interpolate({ inputRange: [W * 0.85, W * 1.05], outputRange: [0, 1], extrapolate: 'clamp' }) }}>
+            <Animated.View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginHorizontal: 10, opacity: scrollY.interpolate({ inputRange: [DET_H * 0.71, DET_H * 0.875], outputRange: [0, 1], extrapolate: 'clamp' }) }}>
               <Text style={[st.h3, { flex: 1 }]} numberOfLines={1}>{R(item.key || item.clean)}</Text>
               <TouchableOpacity style={[st.btnRed, { paddingVertical: 8, paddingHorizontal: 14 }]} onPress={() => { if (type === 'movie') return playMovie(); const ep = leftEps[0] || allEps[0]; if (!ep) return; const p2 = mkEp(ep.sk, ((info.episodes || {})[ep.sk] || []).findIndex((z) => z.id === ep.id)); if (p2) openPlayer(p2); }}>
                 <Ionicons name="play" size={16} color="#fff" />
