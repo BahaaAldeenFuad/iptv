@@ -49,13 +49,35 @@
           "faceIDPermission": "لفتح ملفك الشخصي بأمان"
         }
       ],
-      "expo-quick-actions"
+      "expo-quick-actions",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "./tv-plugin.js"
     ],
     "icon": "./icon.png",
     "splash": {
       "image": "./icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#0a0c11"
+    },
+    "android": {
+      "package": "com.bahaa.iptv",
+      "icon": "./icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./icon.png",
+        "backgroundColor": "#0a0c11"
+      },
+      "permissions": [
+        "INTERNET",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE"
+      ]
     }
   }
 }

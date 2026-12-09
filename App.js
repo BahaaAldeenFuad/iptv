@@ -1,8 +1,8 @@
 // تطبيق IPTV شخصي — Xtream Codes — نسخة مستقلة (IPA) مع مشغّل VLC
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  View, Text as RNText, TextInput as RNTextInput, TouchableOpacity, FlatList, ScrollView, Image, Modal,
-  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable, PanResponder, Linking, Switch,
+  View, Text as RNText, TextInput as RNTextInput, TouchableOpacity as RNTouchable, FlatList, ScrollView, Image, Modal,
+  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable as RNPressable, PanResponder, Linking, Switch, Platform,
 } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
@@ -418,12 +418,35 @@ function tr(s) {
 const trNode = (c) => (typeof c === 'string' ? tr(c) : Array.isArray(c) ? c.map(trNode) : c);
 const Text = React.forwardRef((props, ref) => <RNText ref={ref} {...props}>{trNode(props.children)}</RNText>);
 const TextInput = React.forwardRef((props, ref) => <RNTextInput ref={ref} {...props} placeholder={tr(props.placeholder)} />);
-const Alert = {
-  alert: (t, m, btns, o) => RNAlert.alert(tr(t), tr(m), btns && btns.map((b) => ({ ...b, text: tr(b.text) })), o),
+const webAlert = (t, m, btns) => {
+  const txt = [t, m].filter(Boolean).join('\n\n');
+  const bs = (btns || []).filter(Boolean);
+  if (bs.length <= 1) { window.alert(txt); bs[0] && bs[0].onPress && bs[0].onPress(); return; }
+  const act = bs.filter((b) => b.style !== 'cancel');
+  if (act.length === 1) { if (window.confirm(txt + '\n\n→ ' + act[0].text)) act[0].onPress && act[0].onPress(); return; }
+  const a = window.prompt(txt + '\n\n' + act.map((b, i) => (i + 1) + ') ' + b.text).join('\n'), '1');
+  const b = act[(+a || 0) - 1]; b && b.onPress && b.onPress();
 };
+const Alert = {
+  alert: (t, m, btns, o) => (Platform.OS === 'web' ? webAlert(tr(t), tr(m), btns && btns.map((b) => ({ ...b, text: tr(b.text) }))) : RNAlert.alert(tr(t), tr(m), btns && btns.map((b) => ({ ...b, text: tr(b.text) })), o)),
+};
+// شاشات كبيرة (كمبيوتر/تلفزيون): أعمدة أكثر
+const IS_TV = Platform.isTV || (Platform.OS === 'android' && Dimensions.get('window').width > Dimensions.get('window').height && Dimensions.get('window').width >= 900);
 
 
+// ريموت التلفزيون: إطار واضح حول العنصر اللي عليه التركيز
+const FOCUS_RING = { borderWidth: 3, borderColor: '#fff', transform: [{ scale: 1.06 }], zIndex: 5 };
+const TouchableOpacity = Platform.OS === 'android' ? React.forwardRef(function FT(props, ref) {
+  const [f, setF] = useState(false);
+  return <RNTouchable ref={ref} {...props} onFocus={(e) => { setF(true); props.onFocus && props.onFocus(e); }} onBlur={(e) => { setF(false); props.onBlur && props.onBlur(e); }} style={f ? [props.style, FOCUS_RING] : props.style} />;
+}) : RNTouchable;
+const Pressable = Platform.OS === 'android' ? React.forwardRef(function FP(props, ref) {
+  const [f, setF] = useState(false);
+  const sty = props.style;
+  return <RNPressable ref={ref} {...props} onFocus={(e) => { setF(true); props.onFocus && props.onFocus(e); }} onBlur={(e) => { setF(false); props.onBlur && props.onBlur(e); }} style={(st2) => { const b = typeof sty === 'function' ? sty(st2) : sty; return f ? [b, FOCUS_RING] : b; }} />;
+}) : RNPressable;
 const { width: W } = Dimensions.get('window');
+const COLS = W >= 1500 ? 8 : W >= 1100 ? 7 : W >= 800 ? 5 : 3;
 const C = { bg: '#0a0c11', card: '#161a23', card2: '#222836', red: '#e53935', txt: '#fff', dim: '#8b93a7', gold: '#f5c518', green: '#43a047' };
 
 // ───────── Xtream API ─────────
@@ -1592,6 +1615,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
         }}
       />}
       {!locked && <View style={StyleSheet.absoluteFill} {...pan.panHandlers} />}
+      {IS_TV && !locked && !show && <RNTouchable hasTVPreferredFocus activeOpacity={1} style={StyleSheet.absoluteFill} onPress={poke} />}
       {locked && (
         <TouchableOpacity activeOpacity={1} style={StyleSheet.absoluteFill} onPress={() => { setShow(true); clearTimeout(hideT.current); hideT.current = setTimeout(() => setShow(false), 2500); }}>
           {show && (
@@ -1815,6 +1839,7 @@ const TrackRow = ({ label, on, onPress, icon }) => (
 
 function PlayerModal({ p: p0, onClose, onProgress, onWatched }) {
   const [p, setP] = useState(p0);
+  useEffect(() => { if (Platform.OS !== 'web') return; global.__mpvClosed = () => onClose && onClose(); return () => { global.__mpvClosed = null; }; }, [onClose]);
   const ctrl = useRef(null);
   const nextRef = useRef(null);
   const npT = useRef(0);
@@ -2447,12 +2472,12 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         </View>
       )}
       {cat === 'sports' && !q ? <MatchesView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : cat === 'sportsepg' && !q ? <SportsView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : list !== null && chGrid ? (
-        <FlatList ref={listRef} key="chgrid" data={list} numColumns={3} keyExtractor={(x) => 'g' + x.stream_id}
+        <FlatList ref={listRef} key="chgrid" data={list} numColumns={COLS} keyExtractor={(x) => 'g' + x.stream_id}
           columnWrapperStyle={{ gap: 10, paddingHorizontal: 16 }} contentContainerStyle={{ gap: 10, paddingBottom: 120 }} initialNumToRender={18} windowSize={7}
           renderItem={({ item }) => (
-            <ScalePress style={{ width: (W - 32 - 20) / 3, backgroundColor: C.card, borderRadius: 14, padding: 8, alignItems: 'center', borderWidth: 1, borderColor: cur && cur.stream_id === item.stream_id ? C.red : 'transparent' }}
+            <ScalePress style={{ width: (W - 32 - 10 * (COLS - 1)) / COLS, backgroundColor: C.card, borderRadius: 14, padding: 8, alignItems: 'center', borderWidth: 1, borderColor: cur && cur.stream_id === item.stream_id ? C.red : 'transparent' }}
               onPress={() => select(item)} onLongPress={() => openPlayer({ url: liveUrl(acc, item.stream_id), title: item.clean, kind: 'live' })}>
-              <Logo uri={item.stream_icon} name={item.clean} size={(W - 32 - 20) / 3 - 30} />
+              <Logo uri={item.stream_icon} name={item.clean} size={(W - 32 - 10 * (COLS - 1)) / COLS - 30} />
               <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', marginTop: 6, textAlign: 'center' }} numberOfLines={2}>{R(item.clean)}</Text>
               {isFav(item) && <Ionicons name="heart" size={12} color={C.red} style={{ position: 'absolute', top: 6, right: 6 }} />}
             </ScalePress>
@@ -2557,7 +2582,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey, active, topSig }) {
   const vTheme = cat && cat !== 'fav' && !String(cat).startsWith('aw') ? catTheme(((cats.find((c) => c.category_id === cat) || {}).category_name) || '') : null;
   if (active) applyAccent(vTheme ? vTheme.accent : global.__baseAccent);
   const catName = (cat === 'fav' ? 'قائمتي' : String(cat).startsWith('aw') ? ((awards[+String(cat).slice(2)] || {}).title || '') : cat ? (cats.find((c) => c.category_id === cat) || {}).clean : 'كل الفئات') + (filterActive(filt) ? ` · ${grid ? grid.length : 0} نتيجة` : '');
-  const colW = (W - 16 * 2 - 12 * 2) / 3;
+  const colW = (W - 16 * 2 - 12 * (COLS - 1)) / COLS;
 
   return (
     <SafeAreaView style={{ flex: 1 }}>
@@ -2585,7 +2610,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey, active, topSig }) {
         </View>
       )}
       {grid && (
-        <FlatList ref={gridRef} key="grid" data={grid} numColumns={3} keyExtractor={(x) => idOf(type, x)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+        <FlatList ref={gridRef} key="grid" data={grid} numColumns={COLS} keyExtractor={(x) => idOf(type, x)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
           contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 8 }} initialNumToRender={12}
           ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>لا توجد نتائج</Text>}
           renderItem={({ item }) => <Poster item={item} type={type} w={colW} onPress={() => openDetail({ type, item })} />} />
@@ -2929,7 +2954,7 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
   const removeTop = (x) => { const prev = myTop; setMyTop((t) => ({ ...t, [topList]: (t[topList] || []).filter((z) => !(z.type === x.type && String(z.id) === String(x.id))) })); undo && undo('انشال من التوب', () => setMyTop(() => prev)); };
   const reorderTop = useCallback((from, to) => setMyTop((t) => { const a2 = [...(t[topList] || [])]; const [m] = a2.splice(from, 1); a2.splice(to, 0, m); return { ...t, [topList]: a2 }; }), [topList]);
   const removeFav = (x) => { const prevItem = x; toggleFav(x.type, x.id, x.item); undo && undo('انشال من قائمتي', () => setStatus(prevItem.type, prevItem.id, prevItem.item, prevItem.status || 'later')); };
-  const colW = (W - 16 * 2 - 12 * 2) / 3;
+  const colW = (W - 16 * 2 - 12 * (COLS - 1)) / COLS;
 
   const regKey = mode === 'top' ? topList.split('_')[1] : mode === 'list' ? region : null;
   const mTheme = global.__themesOn ? ({ ar: THEMES.arabic, anime: THEMES.anime, indian: THEMES.indian })[regKey] || null : null;
@@ -2987,7 +3012,7 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
             </ScalePress>
           )} />
         ) :
-        <FlatList ref={topRef} key="mylist" data={list} numColumns={3} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+        <FlatList ref={topRef} key="mylist" data={list} numColumns={COLS} keyExtractor={(x) => x.type + x.id} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
           contentContainerStyle={{ gap: 16, paddingBottom: 120, paddingTop: 4 }}
           ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>ما في عناصر. افتح أي فيلم أو مسلسل واضغط "قائمتي" لتضيفه.</Text>}
           renderItem={({ item: x }) => (
@@ -4062,7 +4087,7 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
       } catch (e) { setErr('تعذّر الاتصال بـ TMDB.'); }
     })();
   }, []);
-  const colW = (W - 16 * 2 - 12 * 2) / 3;
+  const colW = (W - 16 * 2 - 12 * (COLS - 1)) / COLS;
   return (
     <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -4074,7 +4099,7 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
         {!!err && <Text style={{ color: C.dim, textAlign: 'center', padding: 30, lineHeight: 22 }}>{err}</Text>}
         {!err && !works && <ActivityIndicator color={C.red} style={{ marginTop: 40 }} />}
         {works && (
-          <FlatList data={works} numColumns={3} keyExtractor={(w) => String(w.id)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+          <FlatList data={works} numColumns={COLS} keyExtractor={(w) => String(w.id)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
             contentContainerStyle={{ gap: 16, paddingBottom: 60 }}
             ListHeaderComponent={person ? (
               <View style={{ flexDirection: 'row', padding: 16 }}>

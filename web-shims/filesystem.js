@@ -1,0 +1,3 @@
+// ما في نظام ملفات على نسخة الكمبيوتر: التحميل للمشاهدة بدون نت مش متوفر
+const fail = async () => { throw new Error('غير متوفر على نسخة الكمبيوتر'); };
+module.exports = { __esModule: true, documentDirectory: 'web://', cacheDirectory: 'web://', getInfoAsync: async () => ({ exists: false }), makeDirectoryAsync: async () => {}, deleteAsync: async () => {}, readAsStringAsync: fail, writeAsStringAsync: async (p, data) => { global.__lastWrite = { p, data }; }, readDirectoryAsync: async () => [], getFreeDiskStorageAsync: async () => 0, createDownloadResumable: () => ({ downloadAsync: fail, pauseAsync: fail, resumeAsync: fail, savable: () => ({}) }), EncodingType: { UTF8: 'utf8', Base64: 'base64' } };
