@@ -954,6 +954,8 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [quick, setQuick] = useState(null);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [myRates, setMyRates] = usePersist('myrate_' + pk, {});
+  const [epMine, setEpMine] = usePersist('eprate_' + pk, {});
+  const setEpMineV = (sid, meta, sea, ep, v, counts) => setEpMine((m) => { const o = m[sid] || { eps: {} }; const eps = { ...o.eps }; if (v == null) delete eps[sea + '_' + ep]; else eps[sea + '_' + ep] = v; const n = { ...m }; if (!Object.keys(eps).length) delete n[sid]; else n[sid] = { ...o, ...meta, counts: { ...(o.counts || {}), ...(counts || {}) }, eps, at: Date.now() }; return n; });
   // ───── التحميل للمشاهدة بدون نت ─────
   const [dls, setDls, dlLoaded] = usePersist('downloads_' + acc.id, []);
   const jobs = useRef({});
@@ -1225,7 +1227,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const actorEl = actor ? <ActorModal {...{ d, tmdbKey }} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => { setDetail(null); later(() => setDetail(x)); }); }} /> : null;
   const removeProg = (k) => { const prev = prog; setProg((pp) => { const n = { ...pp }; delete n[k]; return n; }); showUndo('انشال من متابعة المشاهدة', () => setProg(() => prev)); };
   const playerEl = player ? <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} /> : null;
-  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, myTop, setMyTop, dl, undo: showUndo, topSig, removeProg };
+  const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, epMine, setEpMineV, myTop, setMyTop, dl, undo: showUndo, topSig, removeProg };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle="light-content" />
@@ -2777,7 +2779,108 @@ function TopShareCard({ title, items, cardRef }) {
   );
 }
 
-function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, myRates, myTop, setMyTop, dl, active, undo, topSig }) {
+const EP_SCALE = [[9.5, '#1da1f2', '#fff', 'تحفة'], [9, '#1b6b3a', '#fff', 'رهيب'], [8, '#2ebd59', '#000', 'ممتاز'], [7, '#f5c518', '#000', 'جيد'], [6, '#f39c12', '#000', 'متوسط'], [5, '#e74c3c', '#fff', 'سيء'], [0, '#5b2c6f', '#fff', 'زبالة']];
+function epColor(v) { const r = EP_SCALE.find(([m]) => v >= m) || EP_SCALE[EP_SCALE.length - 1]; return [r[1], r[2], r[3]]; }
+function EpRateModal({ title, value, onClose, onSave }) {
+  const [v, setV] = useState(value != null ? value : 8);
+  const add = (d) => { tick(); setV((x) => Math.max(1, Math.min(10, Math.round((x + d) * 10) / 10))); };
+  const [bg, fg, lbl] = epColor(v);
+  return (
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity activeOpacity={1} onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 }}>
+        <TouchableOpacity activeOpacity={1} style={{ backgroundColor: C.card, borderRadius: 20, padding: 20, alignItems: 'center' }}>
+          <Text style={{ color: C.dim, textAlign: 'center' }} numberOfLines={2}>{R(title)}</Text>
+          <View style={{ marginTop: 14, width: 120, height: 84, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ color: fg, fontSize: 40, fontWeight: '900' }}>{v.toFixed(1)}</Text>
+          </View>
+          <Text style={{ color: bg, fontWeight: '800', marginTop: 6 }}>{lbl}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
+            {[[-1, '-1'], [-0.1, '-0.1'], [0.1, '+0.1'], [1, '+1']].map(([d, l]) => (
+              <TouchableOpacity key={l} onPress={() => add(d)} style={{ backgroundColor: C.card2, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 14 }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 10 }}>
+            {[5, 6, 7, 7.5, 8, 8.5, 9, 9.5, 10].map((q) => (
+              <TouchableOpacity key={q} onPress={() => { tick(); setV(q); }} style={{ backgroundColor: epColor(q)[0], borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 }}><Text style={{ color: epColor(q)[1], fontWeight: '800' }}>{q}</Text></TouchableOpacity>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 18, alignSelf: 'stretch' }}>
+            {value != null && <TouchableOpacity style={[st.btnDark, { flex: 1 }]} onPress={() => onSave(null)}><Text style={st.btnTxt}>حذف</Text></TouchableOpacity>}
+            <TouchableOpacity style={[st.btnRed, { flex: 1, alignItems: 'center' }]} onPress={() => onSave(v)}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+function EpGrid({ s }) {
+  const seasons = [...new Set([...Object.keys(s.counts || {}), ...Object.keys(s.eps).map((k) => k.split('_')[0])])].sort((a, b) => +a - +b);
+  const maxEp = Math.max(1, ...seasons.map((n) => Math.max((s.counts || {})[n] || 0, ...Object.keys(s.eps).filter((k) => k.split('_')[0] === n).map((k) => +k.split('_')[1]))));
+  const cell = { width: 52, height: 38, borderRadius: 7, alignItems: 'center', justifyContent: 'center', margin: 3 };
+  const avg = (n) => { const v = Object.keys(s.eps).filter((k) => k.split('_')[0] === n).map((k) => s.eps[k]); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      <View style={{ direction: 'ltr' }}>
+        <View style={{ flexDirection: 'row' }}>
+          <View style={{ width: 40 }} />
+          {seasons.map((n) => <Text key={n} style={{ width: 58, textAlign: 'center', color: '#fff', fontWeight: '700' }}>{R('S' + n)}</Text>)}
+        </View>
+        {Array.from({ length: maxEp }, (_, i) => i + 1).map((e) => (
+          <View key={e} style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={{ width: 40, color: C.dim, fontSize: 13 }}>{R('E' + e)}</Text>
+            {seasons.map((n) => {
+              const v = s.eps[n + '_' + e]; const has = e <= Math.max((s.counts || {})[n] || 0, v != null ? e : 0);
+              if (!has) return <View key={n} style={[cell, { backgroundColor: 'transparent' }]} />;
+              const [bg, fg] = v != null ? epColor(v) : ['#c4c4c4', '#333'];
+              return <View key={n} style={[cell, { backgroundColor: bg }]}><Text style={{ color: fg, fontWeight: '900', fontSize: 17 }}>{v != null ? v.toFixed(1) : '?'}</Text></View>;
+            })}
+          </View>
+        ))}
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+          <Text style={{ width: 40, color: C.dim, fontSize: 11, fontWeight: '800' }}>{R('AVG.')}</Text>
+          {seasons.map((n) => { const a = avg(n); return (
+            <View key={n} style={{ width: 58, alignItems: 'center' }}>
+              <Text style={{ color: '#fff', fontWeight: '900', fontSize: 20 }}>{a != null ? a.toFixed(1) : '-'}</Text>
+              <View style={{ width: 52, height: 4, borderRadius: 2, backgroundColor: a != null ? epColor(a)[0] : 'transparent', marginTop: 2 }} />
+            </View>); })}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+function MyEpRatings({ epMine, openDetail }) {
+  const list = Object.keys(epMine).map((k) => ({ id: k, ...epMine[k] })).sort((a, b) => (b.at || 0) - (a.at || 0));
+  const [open, setOpen] = useState(list[0] ? list[0].id : null);
+  if (!list.length) return <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>لسا ما قيّمت ولا حلقة. افتح أي مسلسل واضغط ☆ جنب الحلقة لتقيّمها.</Text>;
+  return (
+    <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 120 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        {EP_SCALE.map(([m, bg, , l]) => <View key={m} style={{ flexDirection: 'row', alignItems: 'center' }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: bg, marginRight: 5 }} /><Text style={{ color: '#ddd', fontSize: 12 }}>{l}</Text></View>)}
+      </View>
+      {list.map((s) => {
+        const vals = Object.values(s.eps); const all = vals.reduce((a, b) => a + b, 0) / vals.length; const isOpen = open === s.id;
+        return (
+          <View key={s.id} style={{ backgroundColor: C.card, borderRadius: 16, marginBottom: 12, overflow: 'hidden' }}>
+            <TouchableOpacity activeOpacity={0.7} onPress={() => setOpen(isOpen ? null : s.id)} onLongPress={() => s.item && openDetail({ type: 'series', item: s.item })} style={{ flexDirection: 'row', alignItems: 'center', padding: 10 }}>
+              <Image source={{ uri: s.cover }} style={{ width: 46, height: 66, borderRadius: 8, backgroundColor: C.card2 }} />
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={st.h3} numberOfLines={2}>{R(s.name || '')}</Text>
+                <Text style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>{vals.length} حلقة مقيّمة</Text>
+              </View>
+              <View style={{ backgroundColor: epColor(all)[0], borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, marginRight: 6 }}><Text style={{ color: epColor(all)[1], fontWeight: '900' }}>{all.toFixed(1)}</Text></View>
+              <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.dim} />
+            </TouchableOpacity>
+            {isOpen && <View style={{ paddingHorizontal: 10, paddingBottom: 12 }}><EpGrid s={s} />
+              {s.item && <TouchableOpacity onPress={() => openDetail({ type: 'series', item: s.item })} style={{ marginTop: 10, alignSelf: 'flex-start' }}><Text style={{ color: C.red, fontWeight: '800' }}>افتح المسلسل ›</Text></TouchableOpacity>}
+            </View>}
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, myRates, epMine, myTop, setMyTop, dl, active, undo, topSig }) {
   const shareRef = useRef(null);
   const [sharing, setSharing] = useState(false);
   const shareTop = async () => {
@@ -2836,11 +2939,11 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
       <ThemeBg theme={mTheme} />
       <View style={st.header}>
         <View style={{ flexDirection: 'row', backgroundColor: C.card, borderRadius: 22, padding: 4 }}>
-          {[['list', '🔖 قائمتي'], ['top', '🏆 توبي'], ['dl', '⬇️ تحميلات']].map(([k, l]) => (
-            <TouchableOpacity key={k} onPress={() => setMode(k)} style={{ paddingVertical: 8, paddingHorizontal: 12, borderRadius: 18, backgroundColor: mode === k ? C.red : 'transparent' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
+          {[['list', '🔖 قائمتي'], ['top', '🏆 توبي'], ['rates', '⭐ تقييماتي'], ['dl', '⬇️ تحميلات']].map(([k, l]) => (
+            <TouchableOpacity key={k} onPress={() => setMode(k)} style={{ paddingVertical: 8, paddingHorizontal: 9, borderRadius: 18, backgroundColor: mode === k ? C.red : 'transparent' }}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>
           ))}
         </View>
-        <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : mode === 'top' ? top.length : dl.list.length}</Text>
+        <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : mode === 'top' ? top.length : mode === 'rates' ? Object.keys(epMine || {}).length : dl.list.length}</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
         {mode === 'top' && <NavPick label="القائمة" value={topList} onChange={setTopList} options={TOP_LISTS.map(([k, l]) => [k, `${l} (${((myTop || {})[k] || []).length})`])} />}
@@ -2852,7 +2955,7 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
         {mode === 'list' && <NavPick label="الترتيب" value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />}
       </ScrollView>
       {sharing && <View style={{ position: 'absolute', left: -2000, top: 0 }} pointerEvents="none"><TopShareCard cardRef={shareRef} title={((TOP_LISTS.find(([k]) => k === topList) || [])[1] || '').replace(/^\S+\s/, '')} items={top} /></View>}
-      {mode === 'dl' ? <DownloadsView dl={dl} openPlayer={openPlayer} /> : mode === 'top' ? (
+      {mode === 'rates' ? <MyEpRatings epMine={epMine || {}} openDetail={openDetail} /> : mode === 'dl' ? <DownloadsView dl={dl} openPlayer={openPlayer} /> : mode === 'top' ? (
         <DragList listRef={topRef} items={top} keyOf={(x) => x.type + x.id} rowH={98} onReorder={reorderTop}
           header={<Text style={[st.h2, { marginHorizontal: 16, marginBottom: 4 }]}>🏆 توب {(TOP_LISTS.find(([k]) => k === topList) || [])[1]}{top.length > 1 ? <Text style={{ color: C.dim, fontSize: 12 }}>  · ضغطة مطوّلة واسحب للترتيب</Text> : null}</Text>}
           empty={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>هالقائمة فاضية. افتح أي فيلم أو مسلسل واضغط ❤️ لتضيفه، وبعدين رتّبه من هون.</Text>}
@@ -3543,8 +3646,9 @@ function techOf(info) {
   };
 }
 
-function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate, myTop, setMyTop, dl }) {
+function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, prog, fav, toggleFav, setStatus, tmdbKey, omdbKey, markSeen, overlay, myRates, setMyRate, epMine, setEpMineV, myTop, setMyTop, dl }) {
   const { type, item } = x;
+  const [rateEp, setRateEp] = useState(null);
   const [info, setInfo] = useState(null);
   const [season, setSeason] = useState(null);
   const [cast, setCast] = useState(null);
@@ -3876,6 +3980,10 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
                           {!!(ep.info && ep.info.duration) && <Text style={{ color: C.dim, fontSize: 12 }}>{ep.info.duration}</Text>}
                         </View>
                       </View>
+                      {(() => { const mv = (((epMine || {})[id] || {}).eps || {})[season + '_' + ep.episode_num]; return (
+                        <TouchableOpacity hitSlop={8} onPress={() => setRateEp(ep)} style={{ alignSelf: 'center', marginLeft: 8, minWidth: 42, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: mv != null ? epColor(mv)[0] : C.card2 }}>
+                          {mv != null ? <Text style={{ color: epColor(mv)[1], fontWeight: '900', fontSize: 15 }}>{mv.toFixed(1)}</Text> : <Ionicons name="star-outline" size={16} color={C.dim} />}
+                        </TouchableOpacity>); })()}
                     </TouchableOpacity>
                   );
                 })}
@@ -3920,6 +4028,8 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
           </TouchableOpacity>
         </Modal>
       )}
+      {rateEp && <EpRateModal title={`${item.clean} · م${season} ح${rateEp.episode_num}`} value={(((epMine || {})[id] || {}).eps || {})[season + '_' + rateEp.episode_num]} onClose={() => setRateEp(null)}
+        onSave={(v) => { const counts = {}; Object.keys(info.episodes || {}).forEach((k) => { counts[k] = (info.episodes[k] || []).length; }); setEpMineV(id, { name: item.clean, cover: poster, item }, season, +rateEp.episode_num, v, counts); setRateEp(null); }} />}
       <EdgeBack onBack={onClose} tx={edgeX} />
       {overlay}
     </Modal>
