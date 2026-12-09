@@ -422,7 +422,17 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [quick, setQuick] = useState(null);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [myRates, setMyRates] = usePersist('myrate_' + pk, {});
-  const [myTop, setMyTop] = usePersist('mytop_' + pk, []);
+  const [myTopRaw, setMyTopRaw] = usePersist('mytop_' + pk, {});
+  // كل قائمة توب لحالها: أفلام عربي، أفلام أجنبي، أفلام انمي، ونفسها للمسلسلات
+  const myTop = useMemo(() => {
+    if (!Array.isArray(myTopRaw)) return myTopRaw || {};
+    const o = {}; myTopRaw.forEach((x) => { const k = topKey(x.type, x.item && x.item.region); (o[k] = o[k] || []).push(x); }); return o;
+  }, [myTopRaw]);
+  const setMyTop = (fn) => setMyTopRaw((old) => {
+    let cur = old;
+    if (Array.isArray(old)) { cur = {}; old.forEach((x) => { const k = topKey(x.type, x.item && x.item.region); (cur[k] = cur[k] || []).push(x); }); }
+    return fn(cur || {});
+  });
   global.__tmdbKey = tmdbKey; global.__kids = !!profile.kids; global.__quick = setQuick;
   const setMyRate = (k, v) => setMyRates((m) => ({ ...m, [k]: { ...v, at: Date.now() } }));
   const startTab = useRef(false);
@@ -1424,7 +1434,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
 
   const list = useMemo(() => {
     let l;
-    if ((cat === null || cat === 'sports') && !q) return null;
+    if ((cat === null || cat === 'sports' || cat === 'sportsepg') && !q) return null;
     if (cat === null) l = d.live;
     else if (cat === 'fav') l = Object.values(fav.live || {});
     else if (cat === 'recent') l = recent;
@@ -1443,10 +1453,11 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
       .catch(() => setEpg([]));
   };
   useEffect(() => { if (initial) { const ch = d.live.find((x) => x.stream_id === initial.stream_id); if (ch) select(ch); } }, []);
-  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً', sports: '⚽ مباريات اليوم' };
+  const special = { all: '📺 كل القنوات', fav: '❤️ المفضلة', recent: '🕘 شاهدتها مؤخراً', sports: '⚽ المباريات والنتائج', sportsepg: '📡 البرامج الرياضية اليوم' };
   const catLabel = special[cat] || (() => { const c = d.liveCats.find((x) => x.category_id === cat); return c ? `${flag(c.code)} ${c.clean}`.trim() : ''; })();
   const catRows = [
-    { id: 'sports', label: '⚽ مباريات اليوم', n: '' },
+    { id: 'sports', label: '⚽ المباريات والنتائج', n: '' },
+    { id: 'sportsepg', label: '📡 البرامج الرياضية اليوم', n: '' },
     { id: 'fav', label: special.fav, n: Object.keys(fav.live || {}).length },
     { id: 'recent', label: special.recent, n: recent.length },
     { id: 'all', label: special.all, n: d.live.length },
@@ -1505,7 +1516,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
         </View>
       )}
 
-      {cat === 'sports' && !q ? <SportsView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : list === null ? (
+      {cat === 'sports' && !q ? <MatchesView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : cat === 'sportsepg' && !q ? <SportsView d={d} acc={acc} onPick={select} openPlayer={openPlayer} /> : list === null ? (
         <FlatList
           data={catRows} keyExtractor={(r) => 'c' + r.id}
           contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
@@ -1677,6 +1688,9 @@ function Chips({ value, onChange, options }) {
   );
 }
 
+const topKey = (type, region) => `${type}_${region || 'foreign'}`;
+const TOP_LISTS = [['movie_ar', '🎬 أفلام عربي'], ['movie_foreign', '🎬 أفلام أجنبي'], ['movie_anime', '🎬 أفلام انمي'], ['series_ar', '📺 مسلسلات عربي'], ['series_foreign', '📺 مسلسلات أجنبي'], ['series_anime', '📺 مسلسلات انمي']];
+
 function NavPick({ label, value, options, onChange }) {
   const [open, setOpen] = useState(false);
   const cur = options.find((o) => o[0] === value) || options[0];
@@ -1684,7 +1698,7 @@ function NavPick({ label, value, options, onChange }) {
   return (
     <>
       <TouchableOpacity style={[st.navBtn, active && { borderColor: C.red, backgroundColor: 'rgba(229,57,53,0.15)' }]} onPress={() => setOpen(true)}>
-        <Text style={{ color: '#fff', fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{active ? cur[1] : label}</Text>
+        <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14, paddingHorizontal: 2 }}>{(active ? cur[1] : label) + ' '}</Text>
         <Ionicons name="chevron-down" size={14} color="#fff" style={{ marginLeft: 4 }} />
       </TouchableOpacity>
       <Modal supportedOrientations={ORIENT} visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
@@ -1725,8 +1739,10 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop,
     };
     return [...l].sort(by[sort]);
   }, [all, type, region, status, sort, myRates]);
-  const top = (myTop || []).filter((x) => (type === 'all' || x.type === type) && (region === 'all' || (x.item.region || 'foreign') === region));
-  const move = (k, dir) => setMyTop((t) => { const a2 = [...t]; const j = k + dir; if (j < 0 || j >= a2.length) return t; [a2[k], a2[j]] = [a2[j], a2[k]]; return a2; });
+  const [topList, setTopList] = useState(() => (TOP_LISTS.find(([k]) => ((myTop || {})[k] || []).length) || TOP_LISTS[0])[0]);
+  const top = (myTop || {})[topList] || [];
+  const move = (k, dir) => setMyTop((t) => { const a2 = [...(t[topList] || [])]; const j = k + dir; if (j < 0 || j >= a2.length) return t; [a2[k], a2[j]] = [a2[j], a2[k]]; return { ...t, [topList]: a2 }; });
+  const removeTop = (x) => setMyTop((t) => ({ ...t, [topList]: (t[topList] || []).filter((z) => !(z.type === x.type && String(z.id) === String(x.id))) }));
   const colW = (W - 16 * 2 - 12 * 2) / 3;
 
   return (
@@ -1740,16 +1756,18 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop,
         <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : top.length} عنصر</Text>
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
-        <NavPick label="النوع" value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />
-        <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />
+        {mode === 'top' && <NavPick label="القائمة" value={topList} onChange={setTopList} options={TOP_LISTS.map(([k, l]) => [k, `${l} (${((myTop || {})[k] || []).length})`])} />}
+        {mode === 'list' && <NavPick label="النوع" value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />}
+        {mode === 'list' && <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['anime', '🍥 انمي']]} />}
         {mode === 'list' && <NavPick label="الحالة" value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />}
         {mode === 'list' && <NavPick label="الترتيب" value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />}
       </ScrollView>
       {mode === 'top' ? (
         <FlatList data={top} keyExtractor={(x) => x.type + x.id} contentContainerStyle={{ paddingBottom: 120 }}
-          ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>توبك فاضي. افتح أي فيلم أو مسلسل واضغط "🏆 توبي" لتضيفه، وبعدين رتّبه من هون.</Text>}
+          ListHeaderComponent={<Text style={[st.h2, { marginHorizontal: 16, marginBottom: 6 }]}>🏆 توب {(TOP_LISTS.find(([k]) => k === topList) || [])[1]}</Text>}
+          ListEmptyComponent={<Text style={{ color: C.dim, textAlign: 'center', marginTop: 40, paddingHorizontal: 30 }}>هالقائمة فاضية. افتح أي فيلم أو مسلسل واضغط "🏆 توبي" لتضيفه، وبعدين رتّبه من هون.</Text>}
           renderItem={({ item: x }) => {
-            const k = (myTop || []).indexOf(x);
+            const k = top.indexOf(x);
             return (
               <View style={[st.catRow, { paddingVertical: 10 }]}>
                 <Text style={{ color: k < 3 ? C.gold : '#fff', fontSize: 26, fontWeight: '900', width: 40, textAlign: 'center' }}>{k + 1}</Text>
@@ -1762,7 +1780,7 @@ function MyList({ fav, setStatus, toggleFav, openDetail, newEps, myRates, myTop,
                   <TouchableOpacity onPress={() => move(k, -1)} style={{ padding: 4 }}><Ionicons name="chevron-up" size={22} color="#fff" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => move(k, 1)} style={{ padding: 4 }}><Ionicons name="chevron-down" size={22} color="#fff" /></TouchableOpacity>
                 </View>
-                <TouchableOpacity onPress={() => setMyTop((t) => t.filter((z) => z !== x))} style={{ padding: 6 }}><Ionicons name="trash-outline" size={20} color={C.dim} /></TouchableOpacity>
+                <TouchableOpacity onPress={() => removeTop(x)} style={{ padding: 6 }}><Ionicons name="trash-outline" size={20} color={C.dim} /></TouchableOpacity>
               </View>
             );
           }} />
@@ -2005,6 +2023,211 @@ function SportsView({ d, acc, onPick, openPlayer }) {
   );
 }
 
+// ───────── المباريات والنتائج (متل 365 سكور) — المصدر: ESPN ─────────
+const LEAGUES = [
+  ['uefa.champions', 'دوري أبطال أوروبا'], ['eng.1', 'الدوري الإنجليزي'], ['esp.1', 'الدوري الإسباني'], ['ita.1', 'الدوري الإيطالي'], ['ksa.kings_cup', 'كأس الملك'], ['uefa.super_cup', 'السوبر الأوروبي'],
+  ['ger.1', 'الدوري الألماني'], ['fra.1', 'الدوري الفرنسي'], ['ksa.1', 'الدوري السعودي'], ['uefa.europa', 'الدوري الأوروبي'],
+  ['uefa.europa.conf', 'دوري المؤتمر الأوروبي'], ['afc.champions', 'دوري أبطال آسيا'], ['caf.champions', 'دوري أبطال أفريقيا'],
+  ['eng.fa', 'كأس الاتحاد الإنجليزي'], ['eng.league_cup', 'كأس الرابطة الإنجليزية'], ['esp.copa_del_rey', 'كأس ملك إسبانيا'],
+  ['ita.coppa_italia', 'كأس إيطاليا'], ['ger.dfb_pokal', 'كأس ألمانيا'], ['fifa.world', 'كأس العالم'], ['uefa.nations', 'دوري الأمم الأوروبية'],
+  ['fifa.worldq.afc', 'تصفيات آسيا'], ['fifa.worldq.caf', 'تصفيات أفريقيا'], ['fifa.worldq.uefa', 'تصفيات أوروبا'],
+  ['afc.asian.cup', 'كأس آسيا'], ['caf.nations', 'كأس أمم أفريقيا'], ['fifa.cwc', 'كأس العالم للأندية'], ['usa.1', 'الدوري الأمريكي'],
+  ['por.1', 'الدوري البرتغالي'], ['ned.1', 'الدوري الهولندي'], ['tur.1', 'الدوري التركي'], ['eng.2', 'التشامبيونشيب'],
+];
+// أسماء عربية لأشهر الأندية والمنتخبات، عشان نلاقي المباراة بدليل القنوات العربي
+const AR_TEAMS = {
+  'real madrid': 'ريال مدريد', barcelona: 'برشلونة', 'atletico madrid': 'أتلتيكو مدريد', sevilla: 'إشبيلية', valencia: 'فالنسيا', 'real betis': 'ريال بيتيس', villarreal: 'فياريال', 'athletic club': 'أتلتيك بلباو', 'real sociedad': 'ريال سوسيداد',
+  'manchester city': 'مانشستر سيتي', 'manchester united': 'مانشستر يونايتد', liverpool: 'ليفربول', arsenal: 'آرسنال', chelsea: 'تشيلسي', 'tottenham hotspur': 'توتنهام', 'newcastle united': 'نيوكاسل', 'aston villa': 'أستون فيلا', 'west ham united': 'وست هام', everton: 'إيفرتون',
+  'bayern munich': 'بايرن ميونخ', 'borussia dortmund': 'بوروسيا دورتموند', 'bayer leverkusen': 'باير ليفركوزن', 'rb leipzig': 'لايبزيغ',
+  juventus: 'يوفنتوس', 'ac milan': 'ميلان', internazionale: 'إنتر', 'inter milan': 'إنتر', napoli: 'نابولي', 'as roma': 'روما', lazio: 'لاتسيو', atalanta: 'أتالانتا',
+  'paris saint-germain': 'باريس سان جيرمان', marseille: 'مارسيليا', lyon: 'ليون', monaco: 'موناكو',
+  'al hilal': 'الهلال', 'al nassr': 'النصر', 'al ittihad': 'الاتحاد', 'al ahli': 'الأهلي', 'al shabab': 'الشباب', 'al ettifaq': 'الاتفاق', 'al taawoun': 'التعاون', 'al qadsiah': 'القادسية',
+  'al ahly': 'الأهلي', zamalek: 'الزمالك', pyramids: 'بيراميدز', 'wydad casablanca': 'الوداد', 'raja casablanca': 'الرجاء', 'esperance': 'الترجي', 'al sadd': 'السد', 'al ain': 'العين',
+  'saudi arabia': 'السعودية', egypt: 'مصر', morocco: 'المغرب', jordan: 'الأردن', qatar: 'قطر', 'united arab emirates': 'الإمارات', iraq: 'العراق', algeria: 'الجزائر', tunisia: 'تونس', syria: 'سوريا', palestine: 'فلسطين', lebanon: 'لبنان', oman: 'عمان', kuwait: 'الكويت', bahrain: 'البحرين',
+  brazil: 'البرازيل', argentina: 'الأرجنتين', france: 'فرنسا', germany: 'ألمانيا', spain: 'إسبانيا', england: 'إنجلترا', portugal: 'البرتغال', italy: 'إيطاليا', netherlands: 'هولندا', belgium: 'بلجيكا', croatia: 'كرواتيا',
+};
+// القناة الناقلة بالمنطقة العربية حسب البطولة (حقوق البث الرسمية)
+const BEIN = { name: 'beIN SPORTS', re: /bein/i };
+const MENA_TV = {
+  'eng.1': BEIN, 'esp.1': BEIN, 'fra.1': BEIN, 'tur.1': BEIN,
+  'uefa.champions': BEIN, 'uefa.europa': BEIN, 'uefa.europa.conf': BEIN, 'uefa.super_cup': BEIN,
+  'ksa.1': { name: 'ثمانية', re: /thmanyah|ثمانية|ثمانيه|thmanya/i }, 'ksa.kings_cup': { name: 'ثمانية', re: /thmanyah|ثمانية|ثمانيه|thmanya/i },
+};
+const arTeam = (n = '') => AR_TEAMS[n.toLowerCase()] || '';
+const espnDay = (off) => { const dt = new Date(Date.now() + off * 86400000); return `${dt.getFullYear()}${pad(dt.getMonth() + 1)}${pad(dt.getDate())}`; };
+const tnorm = (s = '') => s.toLowerCase().replace(/^(fc|cf|ac|as|sc|al)\s+/, '').replace(/\s+(fc|cf|sc)$/, '').trim();
+function teamHit(title, team) {
+  const t = title.toLowerCase();
+  const cands = [team.name, team.short, arTeam(team.name)].filter(Boolean).map(tnorm).filter((x) => x.length >= 3);
+  return cands.some((c) => t.includes(c));
+}
+
+function MatchesView({ d, acc, onPick, openPlayer }) {
+  const [day, setDay] = useState(0);
+  const [games, setGames] = useState(null);
+  const [epg, setEpg] = useState({});
+  const [open, setOpen] = useState(null);
+  const [tick, setTick] = useState(0);
+  const sportChans = useMemo(() => {
+    const cats = new Set(d.liveCats.filter((c) => SPORT.test(c.category_name || '')).map((c) => c.category_id));
+    return d.live.filter((x) => cats.has(x.category_id) || SPORT.test(x.name)).slice(0, 150);
+  }, [d]);
+
+  // النتائج من ESPN، وبتتحدّث كل 30 ثانية
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const rs = await Promise.all(LEAGUES.map(([slug, ar]) => fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard?dates=${espnDay(day)}`)
+        .then((r) => r.json()).then((j) => ({ slug, ar, j })).catch(() => null)));
+      const out = [];
+      rs.filter(Boolean).forEach(({ slug, ar, j }) => {
+        const logo = j && j.leagues && j.leagues[0] && j.leagues[0].logos && j.leagues[0].logos[0] && j.leagues[0].logos[0].href;
+        ((j && j.events) || []).forEach((ev) => {
+          const c = (ev.competitions || [])[0] || {};
+          const tm = (side) => { const x = (c.competitors || []).find((z) => z.homeAway === side) || {}; const t = x.team || {}; return { name: t.displayName || '', short: t.shortDisplayName || '', logo: t.logo, score: x.score, winner: x.winner }; };
+          const stt = (ev.status && ev.status.type) || {};
+          out.push({
+            id: ev.id, slug, league: ar, leagueLogo: logo, date: new Date(ev.date).getTime() / 1000,
+            home: tm('home'), away: tm('away'), state: stt.state, detail: stt.shortDetail || stt.detail || '', clock: ev.status && ev.status.displayClock,
+            venue: c.venue && c.venue.fullName, tv: [...new Set((c.broadcasts || []).flatMap((b) => b.names || []))],
+          });
+        });
+      });
+      if (alive) setGames(out.sort((a, b) => a.date - b.date));
+    };
+    setGames(null); load();
+    const iv = setInterval(() => { load(); setTick((k) => k + 1); }, 30000);
+    return () => { alive = false; clearInterval(iv); };
+  }, [day]);
+
+  // دليل القنوات الرياضية عندك، عشان نعرف أي قناة بتعرض المباراة
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      for (let i = 0; i < sportChans.length && alive; i += 8) {
+        await Promise.all(sportChans.slice(i, i + 8).map((c) => api(acc, 'get_short_epg', `&stream_id=${c.stream_id}&limit=40`).then((r) => {
+          const e = ((r && r.epg_listings) || []).map((x) => ({ title: b64(x.title), start: +x.start_timestamp, end: +x.stop_timestamp }));
+          if (alive) setEpg((m) => ({ ...m, [c.stream_id]: e }));
+        }).catch(() => {})));
+      }
+    })();
+    return () => { alive = false; };
+  }, [sportChans]);
+
+  // أول شي: إذا دليل البرامج ذاكر المباراة (نادراً لأنه مش محدّث). وإلا: قنوات الشبكة الناقلة اللي باشتراكك
+  const epgHit = (g) => sportChans.filter((c) => (epg[c.stream_id] || []).some((e) =>
+    Math.abs(e.start - g.date) < 3 * 3600 && teamHit(e.title, g.home) && teamHit(e.title, g.away)));
+  const netChans = useMemo(() => {
+    const m = {};
+    Object.entries(MENA_TV).forEach(([slug, b]) => { if (!m[b.name]) m[b.name] = d.live.filter((c) => b.re.test(c.name) && !/news|أخبار|xtra|max/i.test(c.name)).sort((a, z) => z.ar - a.ar).slice(0, 25); });
+    return m;
+  }, [d]);
+  const chansFor = (g) => epgHit(g);
+  const netFor = (g) => MENA_TV[g.slug] || null;
+
+  const groups = [];
+  (games || []).forEach((g) => { let gr = groups.find((x) => x.slug === g.slug); if (!gr) { gr = { slug: g.slug, league: g.league, logo: g.leagueLogo, games: [] }; groups.push(gr); } gr.games.push(g); });
+  const liveN = (games || []).filter((g) => g.state === 'in').length;
+
+  const Score = ({ g }) => (
+    g.state === 'pre'
+      ? <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15 }}>{hm(g.date)}</Text>
+      : <View style={{ alignItems: 'center' }}>
+          <Text style={{ color: '#fff', fontWeight: '900', fontSize: 18 }}>{g.home.score} - {g.away.score}</Text>
+          <Text style={{ color: g.state === 'in' ? C.red : C.dim, fontSize: 10, fontWeight: '800' }}>{g.state === 'in' ? `🔴 ${g.clock || g.detail}` : 'انتهت'}</Text>
+        </View>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
+        {[[-1, 'أمس'], [0, 'اليوم'], [1, 'بكرة']].map(([k, l]) => <TouchableOpacity key={k} style={[st.chip, day === k && st.chipOn]} onPress={() => setDay(k)}><Text style={{ color: '#fff', fontWeight: '800' }}>{l}</Text></TouchableOpacity>)}
+        {liveN > 0 && day === 0 && <View style={[st.chip, { backgroundColor: 'rgba(229,57,53,0.2)' }]}><Text style={{ color: C.red, fontWeight: '800' }}>🔴 {liveN} مباشر</Text></View>}
+      </View>
+      {!games ? <ActivityIndicator color={C.red} style={{ marginTop: 40 }} /> : (
+        <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
+          {!groups.length && <Text style={{ color: C.dim, textAlign: 'center', marginTop: 40 }}>ما في مباريات بهاليوم</Text>}
+          {groups.map((gr) => (
+            <View key={gr.slug} style={{ marginHorizontal: 16, marginBottom: 14, backgroundColor: C.card, borderRadius: 16, overflow: 'hidden' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', padding: 10, backgroundColor: C.card2 }}>
+                {gr.logo ? <Image source={{ uri: gr.logo }} style={{ width: 22, height: 22, marginRight: 8 }} resizeMode="contain" /> : null}
+                <Text style={st.h3}>{gr.league}</Text>
+              </View>
+              {gr.games.map((g) => {
+                const ch = chansFor(g);
+                return (
+                  <TouchableOpacity key={g.id} onPress={() => setOpen(g)} style={{ paddingVertical: 10, paddingHorizontal: 10, borderTopWidth: 1, borderTopColor: '#232836' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' }}>
+                        <Text style={{ color: '#fff', fontWeight: g.home.winner ? '900' : '600', textAlign: 'right', flexShrink: 1 }} numberOfLines={1}>{arTeam(g.home.name) || g.home.short || g.home.name}</Text>
+                        {g.home.logo ? <Image source={{ uri: g.home.logo }} style={{ width: 26, height: 26, marginLeft: 8 }} resizeMode="contain" /> : null}
+                      </View>
+                      <View style={{ width: 78, alignItems: 'center' }}><Score g={g} /></View>
+                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+                        {g.away.logo ? <Image source={{ uri: g.away.logo }} style={{ width: 26, height: 26, marginRight: 8 }} resizeMode="contain" /> : null}
+                        <Text style={{ color: '#fff', fontWeight: g.away.winner ? '900' : '600', flexShrink: 1 }} numberOfLines={1}>{arTeam(g.away.name) || g.away.short || g.away.name}</Text>
+                      </View>
+                    </View>
+                    {(() => { const net = netFor(g); const txt = ch.length ? ch.slice(0, 3).map((c) => c.clean).join(' · ') : net ? net.name : g.tv.slice(0, 2).join(' · '); return txt ? (
+                      <Text style={{ color: ch.length || net ? C.green : C.dim, fontSize: 11, textAlign: 'center', marginTop: 6, fontWeight: '700' }} numberOfLines={1}>📺 {txt}</Text>
+                    ) : null; })()}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ))}
+          <Text style={{ color: C.dim, fontSize: 11, textAlign: 'center', marginTop: 4 }}>النتائج من ESPN · بتتحدّث كل 30 ثانية</Text>
+        </ScrollView>
+      )}
+
+      {open && (() => {
+        const g = (games || []).find((x) => x.id === open.id) || open;
+        const ch = chansFor(g);
+        return (
+          <Modal supportedOrientations={ORIENT} visible transparent animationType="slide" onRequestClose={() => setOpen(null)}>
+            <TouchableOpacity activeOpacity={1} style={st.sheetWrap} onPress={() => setOpen(null)}>
+              <TouchableOpacity activeOpacity={1} style={st.sheet}>
+                <Text style={{ color: C.dim, textAlign: 'center' }}>{g.league}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 16 }}>
+                  <View style={{ flex: 1, alignItems: 'center' }}>{g.home.logo ? <Image source={{ uri: g.home.logo }} style={{ width: 56, height: 56 }} resizeMode="contain" /> : null}<Text style={[st.h3, { textAlign: 'center', marginTop: 6 }]}>{arTeam(g.home.name) || g.home.name}</Text></View>
+                  <View style={{ width: 100, alignItems: 'center' }}>
+                    {g.state === 'pre' ? <Text style={{ color: '#fff', fontSize: 26, fontWeight: '900' }}>{hm(g.date)}</Text> : <Text style={{ color: '#fff', fontSize: 34, fontWeight: '900' }}>{g.home.score} - {g.away.score}</Text>}
+                    <Text style={{ color: g.state === 'in' ? C.red : C.dim, fontWeight: '800', marginTop: 4 }}>{g.state === 'in' ? `🔴 ${g.clock || ''}` : g.state === 'post' ? 'انتهت' : 'لم تبدأ'}</Text>
+                  </View>
+                  <View style={{ flex: 1, alignItems: 'center' }}>{g.away.logo ? <Image source={{ uri: g.away.logo }} style={{ width: 56, height: 56 }} resizeMode="contain" /> : null}<Text style={[st.h3, { textAlign: 'center', marginTop: 6 }]}>{arTeam(g.away.name) || g.away.name}</Text></View>
+                </View>
+                {!!g.venue && <Text style={{ color: C.dim, textAlign: 'center', marginBottom: 10 }}>🏟 {g.venue}</Text>}
+                {netFor(g) && (
+                  <View style={{ backgroundColor: C.card2, borderRadius: 12, padding: 12, marginBottom: 8 }}>
+                    <Text style={{ color: '#fff', fontWeight: '900', fontSize: 16 }}>📺 القناة الناقلة: {netFor(g).name}</Text>
+                    <Text style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>رقم القناة بالضبط بيتحدد يوم المباراة. اختار من قنوات {netFor(g).name} اللي عندك:</Text>
+                  </View>
+                )}
+                {!ch.length && netFor(g) && (netChans[netFor(g).name] || []).length > 0 && (
+                  <ScrollView style={{ maxHeight: 260 }}>
+                    {(netChans[netFor(g).name] || []).map((c) => (
+                      <TouchableOpacity key={c.stream_id} style={st.sheetRow} onPress={() => { setOpen(null); later(() => openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' })); }}>
+                        <Logo uri={c.stream_icon} name={c.clean} size={36} /><Text style={st.sheetTxt} numberOfLines={1}>{c.clean}</Text><Ionicons name="play-circle" size={26} color="#fff" />
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
+                {(ch.length > 0 || !netFor(g)) && <Text style={[st.h3, { marginTop: 6 }]}>📺 على قنواتك</Text>}
+                {ch.length ? ch.map((c) => (
+                  <TouchableOpacity key={c.stream_id} style={st.sheetRow} onPress={() => { setOpen(null); later(() => openPlayer({ url: liveUrl(acc, c.stream_id), title: c.clean, kind: 'live' })); }}>
+                    <Logo uri={c.stream_icon} name={c.clean} size={40} /><Text style={st.sheetTxt}>{c.clean}</Text><Ionicons name="play-circle" size={28} color="#fff" />
+                  </TouchableOpacity>
+                )) : !netFor(g) ? <Text style={{ color: C.dim, marginVertical: 8 }}>ما عندي القناة الناقلة لهالبطولة بالمنطقة العربية.</Text> : null}
+                {g.tv.length > 0 && <Text style={{ color: C.dim, marginTop: 10 }}>القنوات الناقلة عالمياً: {g.tv.join('، ')}</Text>}
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </Modal>
+        );
+      })()}
+    </View>
+  );
+}
+
 // ───────── البحث الموحّد ─────────
 function SearchScreen({ d, acc, openPlayer, openDetail, openActor, tmdbKey, onBack }) {
   const [q, setQ] = useState('');
@@ -2205,7 +2428,9 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
   const episodes = (info && info.episodes && season && info.episodes[season]) || [];
   const tech = techOf(i);
   const age = useAge(type, item);
-  const inTop = (myTop || []).some((z) => z.type === type && String(z.id) === String(id));
+  const tk = topKey(type, item.region);
+  const inTop = ((myTop || {})[tk] || []).some((z) => z.type === type && String(z.id) === String(id));
+  const topName = ((TOP_LISTS.find(([k]) => k === tk) || [])[1] || '').replace(/^\S+\s/, '');
   useEffect(() => { const yt = i.youtube_trailer || (info && info.info && info.info.youtube_trailer); if (yt) setTrailer(String(yt).replace(/.*[?&]v=|.*youtu\.be\//, '')); }, [info]);
 
   const playMovie = () => {
@@ -2277,8 +2502,8 @@ function Detail({ x, d, acc, onClose, openPlayer, openActor, prog, fav, toggleFa
                 <Ionicons name={entry && entry.status === 'watched' ? 'eye' : 'eye-outline'} size={18} color="#fff" /><Text style={st.btnTxt}> شاهدته</Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, inTop && { backgroundColor: C.gold }]} onPress={() => setMyTop((t) => (inTop ? t.filter((z) => !(z.type === type && String(z.id) === String(id))) : [...t, { type, id, item }]))}>
-              <Text style={[st.btnTxt, inTop && { color: '#000' }]}>🏆 {inTop ? 'بتوبي' : 'ضيف لتوبي'}</Text>
+            <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 10 }, inTop && { backgroundColor: C.gold }]} onPress={() => setMyTop((t) => ({ ...t, [tk]: inTop ? (t[tk] || []).filter((z) => !(z.type === type && String(z.id) === String(id))) : [...(t[tk] || []), { type, id, item }] }))}>
+              <Text style={[st.btnTxt, inTop && { color: '#000' }]}>🏆 {inTop ? `بتوب ${topName} (#${((myTop || {})[tk] || []).findIndex((z) => String(z.id) === String(id)) + 1})` : `ضيف لتوب ${topName}`}</Text>
             </TouchableOpacity>
             {!!trailer && (
               <TouchableOpacity style={[st.btnDark, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => Linking.openURL(`https://www.youtube.com/watch?v=${trailer}`)}>
