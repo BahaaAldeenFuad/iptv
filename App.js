@@ -1,8 +1,8 @@
 // تطبيق IPTV شخصي — Xtream Codes — نسخة مستقلة (IPA) مع مشغّل VLC
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
-  View, Text as RNText, TextInput as RNTextInput, TouchableOpacity as RNTouchable, FlatList, ScrollView, Image, Modal,
-  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable as RNPressable, PanResponder, Linking, Switch, Platform,
+  View, Text as RNText, TextInput as RNTextInput, TouchableOpacity as RNTouchable, FlatList, ScrollView, Image as RNImage, Modal,
+  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable as RNPressable, PanResponder, Linking, Switch, Platform, AppState,
 } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
@@ -138,6 +138,8 @@ const EN = {
   'كمّل المشاهدة': 'Continue watching',
   'تعذّر التصدير': 'Export failed',
   'تخطّي المقدمة': 'Skip intro',
+  'فك الترميز بالهاردوير': 'Hardware decoding',
+  'أوفر للبطارية. إذا فيديو ما اشتغل طفّيه': 'Saves battery. Turn off if a video will not play',
   'تحديث القوائم': 'Refresh lists',
   'OMDb (تقييمات IMDb)': 'OMDb (IMDb ratings)',
   'TMDB (صور الممثلين وأعمالهم)': 'TMDB (cast photos & works)',
@@ -445,6 +447,13 @@ const Pressable = Platform.OS === 'android' ? React.forwardRef(function FP(props
   const sty = props.style;
   return <RNPressable ref={ref} {...props} onFocus={(e) => { setF(true); props.onFocus && props.onFocus(e); }} onBlur={(e) => { setF(false); props.onBlur && props.onBlur(e); }} style={(st2) => { const b = typeof sty === 'function' ? sty(st2) : sty; return f ? [b, FOCUS_RING] : b; }} />;
 }) : RNPressable;
+// توفير: صور TMDB الأصلية الضخمة بننزّلها بحجم الشاشة
+const slimUri = (u) => (typeof u === 'string' && u.includes('image.tmdb.org/t/p/') ? u.replace(/\/t\/p\/(original|w1280|w1920)\//, '/t/p/w780/') : u);
+const Image = React.forwardRef(function Img(props, ref) {
+  const src = props.source && props.source.uri ? { ...props.source, uri: slimUri(props.source.uri) } : props.source;
+  return <RNImage ref={ref} {...props} source={src} />;
+});
+Image.prefetch = RNImage.prefetch; Image.getSize = RNImage.getSize;
 const { width: W } = Dimensions.get('window');
 const BIG = W >= 800;
 const HERO_H = BIG ? Math.min(W * 0.42, 600) : W * 1.35;
@@ -576,9 +585,10 @@ function Root() {
   const [oled, setOled] = usePersist('oled', true);
   const [hapt, setHapt] = usePersist('haptics', true);
   const [sfx, setSfx] = usePersist('sounds', true);
+  const [hwdec, setHwdec] = usePersist('hwdec', true);
   applyPalette(oled !== false);
-  global.__haptics = hapt !== false; global.__sounds = sfx !== false;
-  global.__ui = { oled, setOled, hapt, setHapt, sfx, setSfx };
+  global.__haptics = hapt !== false; global.__sounds = sfx !== false; global.__hwdec = hwdec !== false;
+  global.__ui = { oled, setOled, hapt, setHapt, sfx, setSfx, hwdec, setHwdec };
   global.__lang = lang;
   global.__setLang = setLang;
   const [pid, setPid] = useState(null);
@@ -1309,7 +1319,8 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
           <SGroup title="المظهر">
             <SRow icon="contrast" color="#495057" label="وضع OLED (أسود حقيقي)" value={(global.__ui || {}).oled !== false} onValue={(v) => global.__ui && global.__ui.setOled(v)} />
             <SRow icon="pulse" color="#f08c00" label="اهتزاز خفيف" value={(global.__ui || {}).hapt !== false} onValue={(v) => global.__ui && global.__ui.setHapt(v)} />
-            <SRow icon="musical-note" color="#d6336c" label="أصوات خفيفة" value={(global.__ui || {}).sfx !== false} onValue={(v) => global.__ui && global.__ui.setSfx(v)} last />
+            <SRow icon="musical-note" color="#d6336c" label="أصوات خفيفة" value={(global.__ui || {}).sfx !== false} onValue={(v) => global.__ui && global.__ui.setSfx(v)} />
+            <SRow icon="hardware-chip-outline" color="#0b7285" label="فك الترميز بالهاردوير" sub="أوفر للبطارية. إذا فيديو ما اشتغل طفّيه" value={(global.__ui || {}).hwdec !== false} onValue={(v) => global.__ui && global.__ui.setHwdec(v)} last />
           </SGroup>
           <SGroup title="🌐 اللغة / Language">
             <View style={{ flexDirection: 'row', gap: 8, padding: 12 }}>
@@ -1396,6 +1407,19 @@ function StatsModal({ stats, onClose }) {
   );
 }
 
+// هل التطبيق ظاهر قدامك (مش بالخلفية)؟
+// وضع توفير الطاقة بالآيفون: نخفّف الحركات والأصوات
+let LOW_POWER = false;
+try {
+  const Battery = require('expo-battery');
+  Battery.isLowPowerModeEnabledAsync().then((v) => { LOW_POWER = !!v; }).catch(() => {});
+  Battery.addLowPowerModeListener(({ lowPowerMode }) => { LOW_POWER = !!lowPowerMode; });
+} catch (e) {}
+function useAppActive() {
+  const [on, setOn] = useState(AppState.currentState === 'active');
+  useEffect(() => { const sub = AppState.addEventListener('change', (s) => setOn(s === 'active')); return () => sub.remove(); }, []);
+  return on;
+}
 // شريط تحميل رفيع فوق الشاشة
 function TopProgress() {
   const x = useRef(new Animated.Value(-W * 0.4)).current;
@@ -1409,7 +1433,7 @@ function TopProgress() {
 function TabBar({ tab, setTab }) {
   const tabs = [['home', 'home', 'الرئيسية'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات'], ['list', 'bookmark', 'قائمتي']];
   return (
-    <BlurView intensity={70} tint="dark" style={[st.tabBar, BIG && { left: (W - 620) / 2, right: (W - 620) / 2 }, { overflow: 'hidden', backgroundColor: C.bg === '#000000' ? 'rgba(15,16,20,0.55)' : 'rgba(28,31,40,0.55)' }]}>
+    <BlurView intensity={C.bg === '#000000' ? 0 : 70} tint="dark" style={[st.tabBar, BIG && { left: (W - 620) / 2, right: (W - 620) / 2 }, { overflow: 'hidden', backgroundColor: C.bg === '#000000' ? 'rgba(10,10,12,0.96)' : 'rgba(28,31,40,0.55)' }]}>
       {tabs.map(([k, ic, label]) => (
         <TouchableOpacity key={k} style={[st.tab, tab === k && st.tabOn]} onPress={() => setTab(k)}>
           <Ionicons name={tab === k ? ic : ic + '-outline'} size={21} color={tab === k ? C.red : '#fff'} />
@@ -1446,6 +1470,19 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
   const [started, setStarted] = useState(false);
   const [err, setErr] = useState('');
   const [show, setShow] = useState(true);
+  const showRef = useRef(true); showRef.current = show;
+  // الشاشة بتضل شغّالة وقت التشغيل، ولو وقّفت الفيديو دقيقتين بترجع تطفي طبيعي
+  useEffect(() => {
+    if (compact) return;
+    let KA; try { KA = require('expo-keep-awake'); } catch (e) { return; }
+    let tm = null;
+    if (!paused) { KA.activateKeepAwakeAsync('player').catch(() => {}); }
+    else tm = setTimeout(() => { try { KA.deactivateKeepAwake('player'); } catch (e) {} }, 120000);
+    return () => { tm && clearTimeout(tm); };
+  }, [paused]);
+  useEffect(() => () => { try { require('expo-keep-awake').deactivateKeepAwake('player'); } catch (e) {} }, []);
+  const lastUi = useRef(0); const durRef = useRef(0); const errRef = useRef('');
+  errRef.current = typeof err === 'undefined' ? '' : err;
   const [key, setKey] = useState(0);
   const [barW, setBarW] = useState(1);
   const [vinfo, setVinfo] = useState(null);
@@ -1595,7 +1632,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
         key={key} ref={ref} style={StyleSheet.absoluteFill} paused={paused} autoplay rate={rate} muted={!!muted}
         resizeMode={aspect.includes(':') ? 'contain' : aspect} videoAspectRatio={aspect.includes(':') ? aspect : undefined}
         textTrack={textTrack} audioTrack={audioTrack} subtitleUri={subUri}
-        source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect', ...subOpts(subStyle)] }}
+        source={{ uri: url, initType: 2, initOptions: ['--http-user-agent=' + UA, '--network-caching=2000', '--http-reconnect', global.__hwdec === false ? '--codec=avcodec,all' : '--codec=videotoolbox,avcodec,all', ...subOpts(subStyle)] }}
         onLoad={(e) => {
           setVinfo(e);
           if (subKey) AsyncStorage.getItem('sub_' + subKey).then((name) => {
@@ -1608,7 +1645,10 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
         onProgress={(e) => {
           const ct = (e.currentTime || 0) / 1000, dd = (e.duration || 0) / 1000;
           if (ct !== lastAdv.current.t) { lastAdv.current.t = ct; lastAdv.current.at = Date.now(); lastAdv.current.stalled = false; }
-          setT(ct); setDur(dd); if (!started) setStarted(true); setErr(''); tries.current = 0;
+          // توفير: لما الأزرار مخفية بنحدّث الشاشة مرة بالثانية بس
+          const nowMs = Date.now();
+          if (showRef.current || nowMs - lastUi.current >= 1000 || !started) { lastUi.current = nowMs; setT(ct); if (dd !== durRef.current) { durRef.current = dd; setDur(dd); } }
+          if (!started) setStarted(true); if (errRef.current) setErr(''); tries.current = 0;
           if (!resumed.current && resumeAt.current > 5 && dd > 0) { resumed.current = true; ref.current && ref.current.seek(resumeAt.current / dd); }
           onTime && onTime(ct, dd);
         }}
@@ -1917,6 +1957,8 @@ function PlayerModal({ p: p0, onClose, onProgress, onWatched }) {
 }
 
 function MiniPlayer({ url, height, muted, title }) {
+  const appOn = useAppActive();
+  if (!appOn) return <View style={{ width: '100%', height: height || W * 0.5625, backgroundColor: '#000' }} />;
   return <VPlayer url={url} muted={muted} title={title} compact style={{ width: '100%', height: height || W * 0.5625 }} />;
 }
 
@@ -1993,11 +2035,12 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
   }, []);
   const [idx, setIdx] = useState(0);
   const ref = useRef(null);
+  const appOn = useAppActive();
   useEffect(() => {
-    if (!hero.length) return;
-    const iv = setInterval(() => setIdx((i) => { const n = (i + 1) % hero.length; ref.current && ref.current.scrollToIndex({ index: n, animated: true }); return n; }), 6000);
+    if (!hero.length || !active || !appOn) return;
+    const iv = setInterval(() => !LOW_POWER && setIdx((i) => { const n = (i + 1) % hero.length; ref.current && ref.current.scrollToIndex({ index: n, animated: true }); return n; }), 6000);
     return () => clearInterval(iv);
-  }, [hero.length]);
+  }, [hero.length, active, appOn]);
   const cw = Object.entries(prog).map(([k, v]) => ({ k, ...v })).filter((v) => v.dur && v.pos / v.dur < 0.95).sort((a, b) => b.t - a.t).slice(0, 20);
   const liveFav = Object.values(fav.live || {});
   const later = Object.entries(fav.movie || {}).concat(Object.entries(fav.series || {}).map(([k, v]) => [k, { ...v, type: 'series' }]))
@@ -2103,12 +2146,19 @@ function Home({ d, fav, prog, openPlayer, openDetail, onMenu, acc, profile, tmdb
 }
 
 // ───── هياكل التحميل: لمعة وحدة مشتركة لكل المستطيلات الرمادية ─────
+// توفير البطارية: اللمعة بتشتغل بس لما يكون في هياكل ظاهرة
 const SHIMMER = new Animated.Value(0.35);
-Animated.loop(Animated.sequence([
-  Animated.timing(SHIMMER, { toValue: 0.8, duration: 700, useNativeDriver: true }),
-  Animated.timing(SHIMMER, { toValue: 0.35, duration: 700, useNativeDriver: true }),
-])).start();
-const Skel = ({ w, h, r = 12, style }) => <Animated.View style={[{ width: w, height: h, borderRadius: r, backgroundColor: C.card2, opacity: SHIMMER }, style]} />;
+let shimN = 0, shimA = null;
+function useShimmer() {
+  useEffect(() => {
+    if (shimN++ === 0) { shimA = Animated.loop(Animated.sequence([
+      Animated.timing(SHIMMER, { toValue: 0.8, duration: 700, useNativeDriver: true }),
+      Animated.timing(SHIMMER, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+    ])); shimA.start(); }
+    return () => { if (--shimN === 0 && shimA) { shimA.stop(); shimA = null; } };
+  }, []);
+}
+const Skel = ({ w, h, r = 12, style }) => { useShimmer(); return <Animated.View style={[{ width: w, height: h, borderRadius: r, backgroundColor: C.card2, opacity: SHIMMER }, style]} />; };
 function HomeSkeleton() {
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
@@ -3346,6 +3396,8 @@ function teamHit(title, team) {
 }
 
 function MatchesView({ d, acc, onPick, openPlayer }) {
+  const appOn = useAppActive();
+  const lastDay = useRef(null);
   const [day, setDay] = useState(0);
   const [games, setGames] = useState(null);
   const [epg, setEpg] = useState({});
@@ -3378,10 +3430,12 @@ function MatchesView({ d, acc, onPick, openPlayer }) {
       });
       if (alive) setGames(out.sort((a, b) => a.date - b.date));
     };
-    setGames(null); load();
-    const iv = setInterval(() => { load(); setTick((k) => k + 1); }, 30000);
-    return () => { alive = false; clearInterval(iv); };
-  }, [day]);
+    if (!appOn) return;
+    if (lastDay.current !== day) { lastDay.current = day; setGames(null); }
+    load();
+    const iv = appOn ? setInterval(() => { load(); setTick((k) => k + 1); }, 45000) : null;
+    return () => { alive = false; iv && clearInterval(iv); };
+  }, [day, appOn]);
 
   // دليل القنوات الرياضية عندك، عشان نعرف أي قناة بتعرض المباراة
   useEffect(() => {
@@ -4176,7 +4230,7 @@ let st = makeStyles();
 // أصوات خفيفة
 const SFX = {};
 function sfx(name) {
-  if (global.__sounds === false) return;
+  if (global.__sounds === false || LOW_POWER) return;
   try {
     if (!SFX[name]) SFX[name] = createAudioPlayer(name === 'open' ? require('./open.wav') : require('./pop.wav'));
     const pl = SFX[name]; pl.volume = 0.5; pl.seekTo(0); pl.play();
