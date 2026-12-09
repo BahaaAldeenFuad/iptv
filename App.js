@@ -139,6 +139,13 @@ const EN = {
   'تعذّر التصدير': 'Export failed',
   'تخطّي المقدمة': 'Skip intro',
   'تحديث القوائم': 'Refresh lists',
+  'OMDb (تقييمات IMDb)': 'OMDb (IMDb ratings)',
+  'TMDB (صور الممثلين وأعمالهم)': 'TMDB (cast photos & works)',
+  'احذف المحمّل بعد المشاهدة': 'Delete downloads after watching',
+  'مفاتيح الخدمات': 'API KEYS',
+  'المظهر': 'APPEARANCE',
+  'عام': 'GENERAL',
+  'الحساب': 'ACCOUNT',
   'مسلسلات عربية': 'Arabic series',
   'لا توجد قنوات': 'No channels',
   'نهاية الحلقة': 'End of episode',
@@ -696,7 +703,7 @@ function EdgeBack({ onBack, tx }) {
     onPanResponderRelease: (e, g) => {
       const go = g.dx > W * 0.28 || (g.vx > 0.4 && g.dx > 30);
       if (tx) {
-        if (go) Animated.timing(tx, { toValue: W, duration: 180, useNativeDriver: true }).start(() => { back.current(); tx.setValue(0); });
+        if (go) Animated.timing(tx, { toValue: W, duration: 180, useNativeDriver: true }).start(() => { back.current(); });
         else Animated.spring(tx, { toValue: 0, useNativeDriver: true }).start();
       } else if (go) back.current();
       if (go) tick();
@@ -1243,56 +1250,67 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       {quick && <QuickView {...common} x={quick} onClose={() => setQuick(null)} onOpen={(x) => { setQuick(null); later(() => setDetail(x)); }} />}
       {speedOpen && <SpeedModal acc={acc} d={d} onClose={() => setSpeedOpen(false)} />}
       {statsOpen && <StatsModal stats={stats} onClose={() => setStatsOpen(false)} />}
-      <Modal supportedOrientations={ORIENT} visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
-        <View style={st.sheetWrap}><SwipeDown onClose={() => setMenu(false)} /><ScrollView style={[st.sheet, { maxHeight: '88%', flexGrow: 0 }]} contentContainerStyle={{ paddingBottom: 30 }}
-          scrollEventThrottle={16} onScrollEndDrag={(e) => { if (e.nativeEvent.contentOffset.y < -70) setMenu(false); }}>
-          <View style={{ alignItems: 'center', marginTop: -8, marginBottom: 8 }}><View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: '#555' }} /></View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
-            <Avatar av={profile.avatar} size={56} />
-            <View style={{ marginLeft: 12, flex: 1 }}>
-              <Text style={st.h2}>{R(profile.name)}</Text>
-              <Text style={{ color: C.dim }}>{R(acc.name)}</Text>
+      <Modal supportedOrientations={ORIENT} visible={menu} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setMenu(false)}>
+        <View style={{ flex: 1, backgroundColor: C.bg }}>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} scrollEventThrottle={16} onScrollEndDrag={(e) => { if (e.nativeEvent.contentOffset.y < -80) setMenu(false); }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8, marginBottom: 16 }}>
+            <Text style={{ color: '#fff', fontSize: 34, fontWeight: '900' }}>الإعدادات</Text>
+            <TouchableOpacity onPress={() => setMenu(false)} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.card2, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity>
+          </View>
+          <TouchableOpacity activeOpacity={0.8} onPress={() => { setMenu(false); onSwitch(); }} style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderRadius: 18, padding: 16 }}>
+            <Avatar av={profile.avatar} size={60} />
+            <View style={{ marginLeft: 14, flex: 1 }}>
+              <Text style={{ color: C.gold, fontSize: 13, fontWeight: '700' }}>👑 {expiryText(ui)}</Text>
+              <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800', marginTop: 2 }}>{R(profile.name)}</Text>
+              <Text style={{ color: C.dim, marginTop: 2 }}>{R(acc.name)}{ui ? R(' · ' + (ui.active_cons || 0) + '/' + (ui.max_connections || '?')) : ''}</Text>
             </View>
-          </View>
-          <View style={{ backgroundColor: C.card2, borderRadius: 14, padding: 14, marginBottom: 8 }}>
-            <Text style={st.h3}>الاشتراك</Text>
-            <Text style={{ color: ui && ui.exp_date && (+ui.exp_date * 1000 - Date.now()) < 7 * 86400000 ? C.red : C.dim, marginTop: 4 }}>{expiryText(ui)}</Text>
-            {ui && <Text style={{ color: C.dim, marginTop: 2 }}>الحالة: {ui.status} · الأجهزة: {ui.active_cons || 0}/{ui.max_connections || '?'}</Text>}
-          </View>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); onSwitch(); }}><Ionicons name="people" size={20} color="#fff" /><Text style={st.sheetTxt}>تبديل الملف الشخصي</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); setStatsOpen(true); }}><Ionicons name="stats-chart" size={20} color="#fff" /><Text style={st.sheetTxt}>إحصائيات المشاهدة</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); exportBackup(); }}><Ionicons name="cloud-upload-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>تصدير نسخة احتياطية</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={importBackup}><Ionicons name="cloud-download-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>استرجاع نسخة احتياطية</Text></TouchableOpacity>
-          <View style={st.sheetRow}><Ionicons name="radio-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>افتح على آخر قناة</Text><Switch value={!!resumeLive} onValueChange={setResumeLive} /></View>
-          <View style={st.sheetRow}><Ionicons name="contrast" size={20} color="#fff" /><Text style={st.sheetTxt}>وضع OLED (أسود حقيقي)</Text><Switch value={(global.__ui || {}).oled !== false} onValueChange={(v) => global.__ui && global.__ui.setOled(v)} /></View>
-          <View style={st.sheetRow}><Ionicons name="pulse" size={20} color="#fff" /><Text style={st.sheetTxt}>اهتزاز خفيف</Text><Switch value={(global.__ui || {}).hapt !== false} onValueChange={(v) => global.__ui && global.__ui.setHapt(v)} /></View>
-          <View style={st.sheetRow}><Ionicons name="musical-note" size={20} color="#fff" /><Text style={st.sheetTxt}>أصوات خفيفة</Text><Switch value={(global.__ui || {}).sfx !== false} onValueChange={(v) => global.__ui && global.__ui.setSfx(v)} /></View>
-          <Text style={[st.h3, { marginTop: 14 }]}>🌐 اللغة / Language</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-            {[['ar', R('العربية')], ['en', 'English']].map(([k, l]) => (
-              <TouchableOpacity key={k} style={[st.chip, (global.__lang || 'ar') === k && st.chipOn]} onPress={() => global.__setLang && global.__setLang(k)}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>
-            ))}
-          </View>
-          <Text style={[st.h3, { marginTop: 14 }]}>🎨 الثيمات</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginBottom: 6 }}>
-            {[['auto', 'تلقائي حسب الموسم'], ['off', 'بدون ثيمات'], ['ramadan', 'معاينة رمضان'], ['eid', 'معاينة العيد'], ['worldcup', 'معاينة البطولة']].map(([k, l]) => (
-              <TouchableOpacity key={k} style={[st.chip, themeMode === k && st.chipOn]} onPress={() => setThemeMode(k)}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{l}</Text></TouchableOpacity>
-            ))}
-          </View>
-          <View style={st.sheetRow}><Ionicons name="trash-bin-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>احذف المحمّل بعد ما أخلص أحضره</Text><Switch value={!!autoDel} onValueChange={setAutoDel} /></View>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); later(() => setSpeedOpen(true)); }}><Ionicons name="speedometer-outline" size={20} color="#fff" /><Text style={st.sheetTxt}>فحص سرعة السيرفر</Text></TouchableOpacity>
-          <TouchableOpacity style={st.sheetRow} onPress={() => { setMenu(false); load(true); }}><Ionicons name="refresh" size={20} color="#fff" /><Text style={st.sheetTxt}>تحديث القوائم</Text></TouchableOpacity>
-          <Text style={[st.h3, { marginTop: 14 }]}>مفتاح TMDB (لصور الممثلين وأعمالهم)</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-            <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="API Key" placeholderTextColor={C.dim} value={keyDraft} onChangeText={setKeyDraft} autoCapitalize="none" autoCorrect={false} />
-            <TouchableOpacity style={st.btnRed} onPress={() => { setTmdbKey(keyDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
-          </View>
-          <Text style={[st.h3, { marginTop: 14 }]}>مفتاح OMDb (لتقييمات IMDb)</Text>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-            <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="OMDb API Key" placeholderTextColor={C.dim} value={omdbDraft} onChangeText={setOmdbDraft} autoCapitalize="none" autoCorrect={false} />
-            <TouchableOpacity style={st.btnRed} onPress={() => { setOmdbKey(omdbDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
-          </View>
-          <TouchableOpacity style={[st.btnDark, { marginTop: 16 }]} onPress={() => setMenu(false)}><Text style={st.btnTxt}>إغلاق</Text></TouchableOpacity>
+            <Ionicons name="chevron-forward" size={20} color={C.dim} />
+          </TouchableOpacity>
+          <SGroup title="الحساب">
+            <SRow icon="people" color="#3b5bdb" label="تبديل الملف الشخصي" onPress={() => { setMenu(false); onSwitch(); }} />
+            <SRow icon="stats-chart" color="#7048e8" label="إحصائيات المشاهدة" onPress={() => { setMenu(false); later(() => setStatsOpen(true)); }} />
+            <SRow icon="cloud-upload-outline" color="#2b8a3e" label="تصدير نسخة احتياطية" onPress={() => { setMenu(false); exportBackup(); }} />
+            <SRow icon="cloud-download-outline" color="#1c7ed6" label="استرجاع نسخة احتياطية" onPress={importBackup} last />
+          </SGroup>
+          <SGroup title="عام">
+            <SRow icon="radio-outline" color="#e03131" label="افتح على آخر قناة" value={!!resumeLive} onValue={setResumeLive} />
+            <SRow icon="trash-bin-outline" color="#c2255c" label="احذف المحمّل بعد المشاهدة" value={!!autoDel} onValue={setAutoDel} />
+            <SRow icon="speedometer-outline" color="#e8590c" label="فحص سرعة السيرفر" onPress={() => { setMenu(false); later(() => setSpeedOpen(true)); }} />
+            <SRow icon="refresh" color="#0ca678" label="تحديث القوائم" onPress={() => { setMenu(false); load(true); }} last />
+          </SGroup>
+          <SGroup title="المظهر">
+            <SRow icon="contrast" color="#495057" label="وضع OLED (أسود حقيقي)" value={(global.__ui || {}).oled !== false} onValue={(v) => global.__ui && global.__ui.setOled(v)} />
+            <SRow icon="pulse" color="#f08c00" label="اهتزاز خفيف" value={(global.__ui || {}).hapt !== false} onValue={(v) => global.__ui && global.__ui.setHapt(v)} />
+            <SRow icon="musical-note" color="#d6336c" label="أصوات خفيفة" value={(global.__ui || {}).sfx !== false} onValue={(v) => global.__ui && global.__ui.setSfx(v)} last />
+          </SGroup>
+          <SGroup title="🌐 اللغة / Language">
+            <View style={{ flexDirection: 'row', gap: 8, padding: 12 }}>
+              {[['ar', R('العربية')], ['en', 'English']].map(([k, l]) => (
+                <TouchableOpacity key={k} style={[st.chip, (global.__lang || 'ar') === k && st.chipOn]} onPress={() => global.__setLang && global.__setLang(k)}><Text style={{ color: '#fff', fontWeight: '700' }}>{l}</Text></TouchableOpacity>
+              ))}
+            </View>
+          </SGroup>
+          <SGroup title="🎨 الثيمات">
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 12 }}>
+              {[['auto', 'تلقائي حسب الموسم'], ['off', 'بدون ثيمات'], ['ramadan', 'معاينة رمضان'], ['eid', 'معاينة العيد'], ['worldcup', 'معاينة البطولة']].map(([k, l]) => (
+                <TouchableOpacity key={k} style={[st.chip, themeMode === k && st.chipOn]} onPress={() => setThemeMode(k)}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{l}</Text></TouchableOpacity>
+              ))}
+            </View>
+          </SGroup>
+          <SGroup title="مفاتيح الخدمات">
+            <View style={{ padding: 12 }}>
+              <Text style={{ color: C.dim, marginBottom: 6 }}>TMDB (صور الممثلين وأعمالهم)</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="API Key" placeholderTextColor={C.dim} value={keyDraft} onChangeText={setKeyDraft} autoCapitalize="none" autoCorrect={false} />
+                <TouchableOpacity style={st.btnRed} onPress={() => { setTmdbKey(keyDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
+              </View>
+              <Text style={{ color: C.dim, marginBottom: 6, marginTop: 12 }}>OMDb (تقييمات IMDb)</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="OMDb API Key" placeholderTextColor={C.dim} value={omdbDraft} onChangeText={setOmdbDraft} autoCapitalize="none" autoCorrect={false} />
+                <TouchableOpacity style={st.btnRed} onPress={() => { setOmdbKey(omdbDraft.trim()); Alert.alert('تم الحفظ'); }}><Text style={st.btnTxt}>حفظ</Text></TouchableOpacity>
+              </View>
+            </View>
+          </SGroup>
         </ScrollView></View>
       </Modal>
     </View>
@@ -2201,6 +2219,23 @@ function ArchiveModal({ acc, ch, onPlay, onClose }) {
 }
 
 const PX = 4; // بكسل لكل دقيقة
+function SGroup({ title, children }) {
+  return (<View style={{ marginTop: 22 }}>
+    <Text style={{ color: C.dim, fontSize: 13, fontWeight: '800', letterSpacing: 1, marginLeft: 12, marginBottom: 8 }}>{title}</Text>
+    <View style={{ backgroundColor: C.card, borderRadius: 18, overflow: 'hidden' }}>{children}</View>
+  </View>);
+}
+function SRow({ icon, color, label, sub, onPress, value, onValue, right, last }) {
+  const body = (<View style={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 14 }}>
+    <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: color, alignItems: 'center', justifyContent: 'center' }}><Ionicons name={icon} size={20} color="#fff" /></View>
+    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', marginLeft: 14, paddingVertical: 15, paddingRight: 14, borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderBottomColor: '#2c3240' }}>
+      <View style={{ flex: 1 }}><Text style={{ color: '#fff', fontSize: 17 }}>{label}</Text>{sub ? <Text style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{sub}</Text> : null}</View>
+      {onValue ? <Switch value={value} onValueChange={onValue} trackColor={{ true: C.red }} /> : (<>{right ? <Text style={{ color: C.dim, marginRight: 6 }}>{right}</Text> : null}<Ionicons name="chevron-forward" size={18} color={C.dim} /></>)}
+    </View>
+  </View>);
+  return onValue ? body : <TouchableOpacity activeOpacity={0.6} onPress={onPress}>{body}</TouchableOpacity>;
+}
+
 function GuideModal({ acc, channels, onPlay, rems, setRems, onClose }) {
   const [epg, setEpg] = useState({});
   const chs = channels.slice(0, 40);
@@ -3686,8 +3721,9 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
   useEffect(() => { if (x.autoplay && info && type === 'movie') playMovie(); }, [info]);
 
   return (
-    <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
-      <Animated.View style={{ flex: 1, backgroundColor: C.bg, transform: [{ translateX: edgeX }] }}>
+    <Modal supportedOrientations={ORIENT} visible transparent animationType="slide" onRequestClose={onClose}>
+      <Animated.View pointerEvents="none" style={{ ...StyleSheet.absoluteFillObject, backgroundColor: '#000', opacity: edgeX.interpolate({ inputRange: [0, W], outputRange: [0.45, 0], extrapolate: 'clamp' }) }} />
+      <Animated.View style={{ flex: 1, backgroundColor: C.bg, transform: [{ translateX: edgeX }], shadowColor: '#000', shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: -6, height: 0 } }}>
         {/* ألوان الصفحة من البوستر نفسه */}
         <Image source={{ uri: poster || bd }} blurRadius={60} style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} resizeMode="cover" />
         <LinearGradient colors={['transparent', C.bg]} locations={[0.2, 0.85]} style={StyleSheet.absoluteFill} />
