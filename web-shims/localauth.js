@@ -1,1 +1,0 @@
-module.exports = { __esModule: true, hasHardwareAsync: async () => false, isEnrolledAsync: async () => false, authenticateAsync: async () => ({ success: false }), supportedAuthenticationTypesAsync: async () => [] };
