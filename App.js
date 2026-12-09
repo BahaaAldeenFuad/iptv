@@ -3971,7 +3971,7 @@ const SFX = {};
 function sfx(name) {
   if (global.__sounds === false) return;
   try {
-    if (!SFX[name]) SFX[name] = createAudioPlayer(name === 'open' ? require('./sfx/open.wav') : require('./sfx/pop.wav'));
+    if (!SFX[name]) SFX[name] = createAudioPlayer(name === 'open' ? require('./open.wav') : require('./pop.wav'));
     const pl = SFX[name]; pl.volume = 0.5; pl.seekTo(0); pl.play();
   } catch (e) {}
 }
