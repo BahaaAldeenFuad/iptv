@@ -686,13 +686,33 @@ const catTheme = (name = '') => {
 // التبويبات المخفية ما بتنرسم من جديد (أسرع بكثير لما تبدّل بين التبويبات)
 const Freeze = React.memo(({ children }) => children, (prev, next) => !prev.active && !next.active);
 // سحب من طرف الشاشة اليسار = رجوع (متل الآيفون)
-function EdgeBack({ onBack }) {
+function EdgeBack({ onBack, tx }) {
+  const back = useRef(onBack); back.current = onBack;
   const pr = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => false,
-    onMoveShouldSetPanResponder: (e, g) => g.dx > 8 && Math.abs(g.dy) < Math.abs(g.dx),
-    onPanResponderRelease: (e, g) => { if (g.dx > 60 || g.vx > 0.5) onBack(); },
-  }), [onBack]);
-  return <View {...pr.panHandlers} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 24, zIndex: 50 }} />;
+    onStartShouldSetPanResponder: () => true, // الشريط على طرف الشاشة بياخد اللمسة فوراً
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (e, g) => { if (tx) tx.setValue(Math.max(0, g.dx)); },
+    onPanResponderRelease: (e, g) => {
+      const go = g.dx > W * 0.28 || (g.vx > 0.4 && g.dx > 30);
+      if (tx) {
+        if (go) Animated.timing(tx, { toValue: W, duration: 180, useNativeDriver: true }).start(() => { back.current(); tx.setValue(0); });
+        else Animated.spring(tx, { toValue: 0, useNativeDriver: true }).start();
+      } else if (go) back.current();
+      if (go) tick();
+    },
+    onPanResponderTerminate: () => { if (tx) Animated.spring(tx, { toValue: 0, useNativeDriver: true }).start(); },
+  }), []);
+  return <View {...pr.panHandlers} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 28, zIndex: 999 }} />;
+}
+// منطقة فاضية فوق النافذة السفلية: سحب لتحت أو كبسة = إغلاق
+function SwipeDown({ onClose }) {
+  const cl = useRef(onClose); cl.current = onClose;
+  const pr = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onPanResponderRelease: (e, g) => { if (g.dy > 40 || (Math.abs(g.dx) < 10 && Math.abs(g.dy) < 10)) cl.current(); },
+  }), []);
+  return <View {...pr.panHandlers} style={{ flex: 1 }} />;
 }
 function ThemeBg({ theme }) {
   if (!theme) return null;
@@ -1224,7 +1244,9 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       {speedOpen && <SpeedModal acc={acc} d={d} onClose={() => setSpeedOpen(false)} />}
       {statsOpen && <StatsModal stats={stats} onClose={() => setStatsOpen(false)} />}
       <Modal supportedOrientations={ORIENT} visible={menu} transparent animationType="slide" onRequestClose={() => setMenu(false)}>
-        <View style={st.sheetWrap}><ScrollView style={[st.sheet, { maxHeight: '88%', flexGrow: 0 }]} contentContainerStyle={{ paddingBottom: 30 }}>
+        <View style={st.sheetWrap}><SwipeDown onClose={() => setMenu(false)} /><ScrollView style={[st.sheet, { maxHeight: '88%', flexGrow: 0 }]} contentContainerStyle={{ paddingBottom: 30 }}
+          scrollEventThrottle={16} onScrollEndDrag={(e) => { if (e.nativeEvent.contentOffset.y < -70) setMenu(false); }}>
+          <View style={{ alignItems: 'center', marginTop: -8, marginBottom: 8 }}><View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: '#555' }} /></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
             <Avatar av={profile.avatar} size={56} />
             <View style={{ marginLeft: 12, flex: 1 }}>
@@ -1339,7 +1361,7 @@ function TopProgress() {
   );
 }
 function TabBar({ tab, setTab }) {
-  const tabs = [['home', 'home', 'الرئيسية'], ['search', 'search', 'بحث'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات'], ['list', 'bookmark', 'قائمتي']];
+  const tabs = [['home', 'home', 'الرئيسية'], ['live', 'radio', 'مباشر'], ['movie', 'film', 'أفلام'], ['series', 'albums', 'مسلسلات'], ['list', 'bookmark', 'قائمتي']];
   return (
     <BlurView intensity={70} tint="dark" style={[st.tabBar, { overflow: 'hidden', backgroundColor: C.bg === '#000000' ? 'rgba(15,16,20,0.55)' : 'rgba(28,31,40,0.55)' }]}>
       {tabs.map(([k, ic, label]) => (
@@ -1441,7 +1463,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
   const H = useRef({});
   if (ctrlRef) ctrlRef.current = { play: () => setPaused(false), pause: () => setPaused(true), toggle: () => setPaused((v) => !v), seekBy: (sec) => seekTo(t + sec), seek: (sec) => seekTo(sec) };
   useEffect(() => { onPausedChange && onPausedChange(paused, t, dur); }, [paused]);
-  H.current = { seekBy: (s) => seekTo(t + s), toggle: () => (show ? setShow(false) : poke()), eps: () => { if (epAll && epAll.length) setEpSheet(true); }, zoom: (m) => { setAspect(m); flash(m === 'cover' ? 'ملء الشاشة' : 'المقاس الأصلي'); tick(); }, close: () => { if (onClose) { tick(); onClose(); } } };
+  H.current = { sheet: epSheet, seekBy: (s) => seekTo(t + s), toggle: () => (show ? setShow(false) : poke()), eps: () => { if (epAll && epAll.length) setEpSheet(true); }, zoom: (m) => { setAspect(m); flash(m === 'cover' ? 'ملء الشاشة' : 'المقاس الأصلي'); tick(); }, close: () => { if (onClose) { tick(); onClose(); } } };
   const lastTap = useRef(0);
   const singleT = useRef(null);
   const g0 = useRef(null);
@@ -1449,6 +1471,7 @@ function VPlayer({ url, style, resume = 0, onTime, onClose, onEnded, onNext, tit
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: (e) => {
+      if (H.current.sheet) { g0.current = null; return; }
       const x = e.nativeEvent.locationX;
       const bottom = e.nativeEvent.locationY > boxH.current * 0.65;
       const topZone = e.nativeEvent.locationY < boxH.current * 0.28;
@@ -1722,13 +1745,17 @@ function EpisodeSheet({ epAll, epId, onClose, onPick }) {
   const ref = useRef(null);
   const W2 = 178;
   const startIdx = Math.max(0, list.findIndex((z) => z.id === epId));
+  const cl = useRef(onClose); cl.current = onClose;
   const pan = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (e, g) => g.dy > 12 && Math.abs(g.dy) > Math.abs(g.dx),
-    onPanResponderRelease: (e, g) => { if (g.dy > 50) onClose(); },
-  }), [onClose]);
+    onStartShouldSetPanResponder: () => false,
+    // أي سحب عمودي فوق قائمة الحلقات بيخصّها هي، مش المشغّل (عشان ما يتغيّر الصوت)
+    onMoveShouldSetPanResponderCapture: (e, g) => Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: (e, g) => { if (g.dy > 40) cl.current(); },
+  }), []);
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(10,12,17,0.96)', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingBottom: 18 }}>
-      <View {...pan.panHandlers} style={{ alignItems: 'center', paddingVertical: 8 }}>
+    <View {...pan.panHandlers} onStartShouldSetResponder={() => true} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(10,12,17,0.96)', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingBottom: 18 }}>
+      <View style={{ alignItems: 'center', paddingVertical: 8 }}>
         <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: '#555' }} />
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, marginBottom: 8 }}>
@@ -3511,6 +3538,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
   const [favSheet, setFavSheet] = useState(false);
   const [morePlot, setMorePlot] = useState(false);
   const scrollY = useRef(new Animated.Value(0)).current;
+  const edgeX = useRef(new Animated.Value(0)).current;
   const [recap, setRecap] = useState(null);
   const ids = useRef({});
   useEffect(() => {
@@ -3659,7 +3687,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
 
   return (
     <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <Animated.View style={{ flex: 1, backgroundColor: C.bg, transform: [{ translateX: edgeX }] }}>
         {/* ألوان الصفحة من البوستر نفسه */}
         <Image source={{ uri: poster || bd }} blurRadius={60} style={[StyleSheet.absoluteFill, { opacity: 0.45 }]} resizeMode="cover" />
         <LinearGradient colors={['transparent', C.bg]} locations={[0.2, 0.85]} style={StyleSheet.absoluteFill} />
@@ -3832,7 +3860,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
             <TouchableOpacity onPress={() => setFavSheet(true)} style={[st.iconBtn, { width: 50, height: 50, borderRadius: 25 }]}><Ionicons name={entry || inTop || inAll ? 'heart' : 'heart-outline'} size={26} color={entry || inTop || inAll ? C.red : '#fff'} /></TouchableOpacity>
           </View>
         </SafeAreaView>
-      </View>
+      </Animated.View>
       {favSheet && (
         <Modal supportedOrientations={ORIENT} visible transparent animationType="slide" onRequestClose={() => setFavSheet(false)}>
           <TouchableOpacity activeOpacity={1} style={st.sheetWrap} onPress={() => setFavSheet(false)}>
@@ -3856,7 +3884,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
           </TouchableOpacity>
         </Modal>
       )}
-      <EdgeBack onBack={onClose} />
+      <EdgeBack onBack={onClose} tx={edgeX} />
       {overlay}
     </Modal>
   );
