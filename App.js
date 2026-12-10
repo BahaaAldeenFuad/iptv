@@ -4144,6 +4144,8 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
   const [works, setWorks] = useState(cached ? cached.works : null);
   const [err, setErr] = useState('');
   const [more, setMore] = useState(false);
+  const [kindTab, setKindTab] = useState(cached && cached.tab ? cached.tab : 'movie');
+  const pickTab = (k) => { tick(); setKindTab(k); if (ACTOR_CACHE[ck]) ACTOR_CACHE[ck].tab = k; };
   useEffect(() => {
     if (cached) return;
     if (!tmdbKey) { setErr('لعرض أعمال الممثل، أضف مفتاح TMDB المجاني من الإعدادات (زر الترس بالرئيسية).'); return; }
@@ -4248,8 +4250,19 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
                 </>}
               </View>
             )}
-            <Section title="Movies" icon="film-outline" list={movies} />
-            <Section title="TV Shows" icon="tv-outline" list={shows} />
+            <View style={{ flexDirection: 'row', marginHorizontal: 16, marginTop: 24, backgroundColor: C.card, borderRadius: 14, padding: 4 }}>
+              {[['movie', 'Movies', 'film-outline', movies.length], ['tv', 'TV Shows', 'tv-outline', shows.length]].map(([k, l, ic, n]) => (
+                <TouchableOpacity key={k} onPress={() => pickTab(k)} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: 11, backgroundColor: kindTab === k ? C.red : 'transparent' }}>
+                  <Ionicons name={ic} size={17} color="#fff" />
+                  <Text style={{ color: '#fff', fontWeight: '800', marginLeft: 6 }}>{R(l)}</Text>
+                  <Text style={{ color: kindTab === k ? '#fff' : C.dim, fontWeight: '700', marginLeft: 6, opacity: 0.85 }}>{n}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <View style={{ paddingHorizontal: 16, marginTop: 14 }}>
+              {(kindTab === 'movie' ? movies : shows).map((w) => <Card key={w.kind + w.id} w={w} />)}
+              {!(kindTab === 'movie' ? movies : shows).length && <Text style={{ color: C.dim, textAlign: 'center', marginTop: 20 }}>ما في أعمال هون</Text>}
+            </View>
           </ScrollView>
         )}
         <SafeAreaView style={{ position: 'absolute', top: 0, left: 16 }} pointerEvents="box-none">
