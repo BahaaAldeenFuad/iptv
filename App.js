@@ -4135,13 +4135,15 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
         let pid = actor.id;
         if (!pid) { const s = await tmdb(tmdbKey, '/search/person', `&query=${encodeURIComponent(actor.name)}`); pid = s && s.results && s.results[0] && s.results[0].id; }
         if (!pid) { setErr('ما لقيت هالممثل.'); return; }
-        const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`), tmdb(tmdbKey, `/person/${pid}/combined_credits`)]);
+        const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`), tmdb(tmdbKey, `/person/${pid}/combined_credits`, '&language=en-US')]);
         setPerson(p);
         const seen = new Set();
         const list = ((cr && cr.cast) || []).filter((w) => w.poster_path && !seen.has(w.id) && seen.add(w.id))
           .map((w) => {
             const title = w.title || w.name || '';
-            const local = d.titles.get(norm(title)) || d.titles.get(norm(w.original_title || w.original_name || ''));
+            // متوفر = موجود على السيرفر وبالعربي (مترجم أو مدبلج أو عربي أصلي)
+            const m = d.titles.get(norm(title)) || d.titles.get(norm(w.original_title || w.original_name || ''));
+            const local = m && m.item && m.item.ar ? m : null;
             return { id: w.id, title, year: (w.release_date || w.first_air_date || '').slice(0, 4), poster: tmdbImg(w.poster_path, 'w342'), character: w.character, local, pop: w.popularity || 0 };
           })
           .sort((a, b) => (b.local ? 1 : 0) - (a.local ? 1 : 0) || b.pop - a.pop);
