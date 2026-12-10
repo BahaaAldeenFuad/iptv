@@ -4143,6 +4143,7 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
   const [person, setPerson] = useState(cached ? cached.person : null);
   const [works, setWorks] = useState(cached ? cached.works : null);
   const [err, setErr] = useState('');
+  const [more, setMore] = useState(false);
   useEffect(() => {
     if (cached) return;
     if (!tmdbKey) { setErr('لعرض أعمال الممثل، أضف مفتاح TMDB المجاني من الإعدادات (زر الترس بالرئيسية).'); return; }
@@ -4151,7 +4152,7 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
         let pid = actor.id;
         if (!pid) { const s = await tmdb(tmdbKey, '/search/person', `&query=${encodeURIComponent(actor.name)}`); pid = s && s.results && s.results[0] && s.results[0].id; }
         if (!pid) { setErr('ما لقيت هالممثل.'); return; }
-        const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`), tmdb(tmdbKey, `/person/${pid}/combined_credits`, '&language=en-US')]);
+        const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`, '&language=en-US'), tmdb(tmdbKey, `/person/${pid}/combined_credits`, '&language=en-US')]);
         setPerson(p);
         const seen = new Set();
         const today = new Date().toISOString().slice(0, 10);
@@ -4165,51 +4166,96 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
             const local = m && m.item && m.item.ar ? m : null;
             const date = w.release_date || w.first_air_date || '';
             const soon = !date || date > today;
-            return { id: w.id, title, year: date.slice(0, 4), poster: tmdbImg(w.poster_path, 'w342'), character: w.character, local, soon, pop: w.popularity || 0 };
+            return { id: w.id, kind: w.media_type === 'tv' ? 'tv' : 'movie', title, date, year: date.slice(0, 4), poster: tmdbImg(w.poster_path, 'w185'), character: w.character, overview: w.overview || '', vote: w.vote_average || 0, local, soon };
           })
-          .sort((a, b) => (b.local ? 1 : 0) - (a.local ? 1 : 0) || (a.soon ? 1 : 0) - (b.soon ? 1 : 0) || b.pop - a.pop);
+          // الأجدد فوق، واللي ما إلها تاريخ (قادمة) بالأعلى
+          .sort((a, b) => (b.date || '9999').localeCompare(a.date || '9999'));
         setWorks(list);
         ACTOR_CACHE[ck] = { person: p, works: list, y: 0 };
       } catch (e) { setErr('تعذّر الاتصال بـ TMDB.'); }
     })();
   }, []);
-  const colW = (W - 16 * 2 - 12 * (COLS - 1)) / COLS;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtD = (x) => { if (!x) return ''; const [y, m, dd] = x.split('-'); return `${+dd} ${MON[+m - 1]} ${y}`; };
+  const aka = person && (person.also_known_as || []).find((n) => /^[\x00-\x7F]+$/.test(n) && n !== person.name);
+  const movies = (works || []).filter((w) => w.kind === 'movie');
+  const shows = (works || []).filter((w) => w.kind === 'tv');
+  const avail = (works || []).filter((w) => w.local).length;
+  const heroH = BIG ? 420 : W * 1.15;
+  const Card = ({ w }) => (
+    <TouchableOpacity activeOpacity={0.75} disabled={!w.local} onPress={() => onOpen(w.local)}
+      style={{ flexDirection: 'row', backgroundColor: C.card, borderRadius: 16, padding: 10, marginBottom: 10, opacity: w.local || w.soon ? 1 : 0.5 }}>
+      <View>
+        <Image source={{ uri: w.poster }} style={{ width: 74, height: 110, borderRadius: 10, backgroundColor: C.card2 }} />
+        {w.local && <View style={[st.statusBadge, { width: 24, height: 24, top: 4, right: 4, backgroundColor: C.green }]}><Ionicons name="play" size={12} color="#fff" /></View>}
+      </View>
+      <View style={{ flex: 1, marginLeft: 12 }}>
+        <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }} numberOfLines={2}>{R(w.title)}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+          {w.vote > 0 && <><Ionicons name="star" size={13} color={C.gold} /><Text style={{ color: '#fff', fontWeight: '700', marginLeft: 3 }}>{w.vote.toFixed(1)}</Text><Text style={{ color: C.dim }}>{'  •  '}</Text></>}
+          {!!w.year && <Text style={{ color: C.dim }}>{w.year}</Text>}
+          {w.soon && <View style={{ backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, marginLeft: w.year ? 8 : 0 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>{R('Coming soon')}</Text></View>}
+        </View>
+        {!!w.character && <Text style={{ color: '#bbb', fontSize: 13, marginTop: 4 }} numberOfLines={1}>{R('as ' + w.character)}</Text>}
+        {!!w.overview && <Text style={{ color: C.dim, fontSize: 13, marginTop: 4, lineHeight: 18 }} numberOfLines={2}>{R(w.overview)}</Text>}
+      </View>
+    </TouchableOpacity>
+  );
+  const Section = ({ title, icon, list }) => !list.length ? null : (
+    <View style={{ paddingHorizontal: 16, marginTop: 22 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+        <Ionicons name={icon} size={20} color="#fff" />
+        <Text style={{ color: '#fff', fontSize: 24, fontWeight: '900', marginLeft: 8, flex: 1 }}>{R(title)}</Text>
+        <Text style={{ color: C.dim, fontWeight: '700' }}>{list.length}</Text>
+      </View>
+      {list.map((w) => <Card key={w.kind + w.id} w={w} />)}
+    </View>
+  );
   return (
     <Modal supportedOrientations={ORIENT} visible animationType="slide" onRequestClose={onClose}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+      <View style={{ flex: 1, backgroundColor: C.bg }}>
         <EdgeBack onBack={onClose} />
-        <View style={st.header}>
-          <TouchableOpacity onPress={onClose} style={st.iconBtn}><Ionicons name="chevron-down" size={24} color="#fff" /></TouchableOpacity>
-          <Text style={[st.h2, { flex: 1, marginLeft: 12 }]} numberOfLines={1}>{actor.name}</Text>
-        </View>
-        {!!err && <Text style={{ color: C.dim, textAlign: 'center', padding: 30, lineHeight: 22 }}>{err}</Text>}
-        {!err && !works && <ActivityIndicator color={C.red} style={{ marginTop: 40 }} />}
+        {!!err && <SafeAreaView><Text style={{ color: C.dim, textAlign: 'center', padding: 30, marginTop: 60, lineHeight: 22 }}>{err}</Text></SafeAreaView>}
+        {!err && !works && <ActivityIndicator color={C.red} style={{ marginTop: 120 }} />}
         {works && (
-          <FlatList data={works} numColumns={COLS} keyExtractor={(w) => String(w.id)}
-            contentOffset={{ x: 0, y: (cached && cached.y) || 0 }} scrollEventThrottle={64}
-            onScroll={(e) => { if (ACTOR_CACHE[ck]) ACTOR_CACHE[ck].y = e.nativeEvent.contentOffset.y; }} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
-            contentContainerStyle={{ gap: 16, paddingBottom: 60 }}
-            ListHeaderComponent={person ? (
-              <View style={{ flexDirection: 'row', padding: 16 }}>
-                {person.profile_path && <Image source={{ uri: tmdbImg(person.profile_path, 'w185') }} style={{ width: 90, height: 130, borderRadius: 12 }} />}
-                <View style={{ flex: 1, marginLeft: 12 }}>
-                  <Text style={{ color: C.dim }}>{[person.birthday, person.place_of_birth].filter(Boolean).join(' · ')}</Text>
-                  <Text style={{ color: '#ccc', marginTop: 6, lineHeight: 19 }} numberOfLines={6}>{R(person.biography || '')}</Text>
-                  <Text style={{ color: C.green, marginTop: 8, fontWeight: '700' }}>{works.filter((w) => w.local).length} عمل متوفر عندك</Text>
-                </View>
+          <ScrollView contentOffset={{ x: 0, y: (cached && cached.y) || 0 }} scrollEventThrottle={64}
+            onScroll={(e) => { if (ACTOR_CACHE[ck]) ACTOR_CACHE[ck].y = e.nativeEvent.contentOffset.y; }} contentContainerStyle={{ paddingBottom: 60 }}>
+            <View style={{ height: heroH }}>
+              {person && person.profile_path && <Image source={{ uri: tmdbImg(person.profile_path, 'h632') }} style={{ position: 'absolute', right: 0, top: 0, width: BIG ? 420 : W * 0.8, height: heroH }} resizeMode="cover" />}
+              <LinearGradient colors={[C.bg, 'transparent']} start={{ x: 0.12, y: 0.5 }} end={{ x: 0.6, y: 0.5 }} style={StyleSheet.absoluteFill} />
+              <LinearGradient colors={['transparent', C.bg]} start={{ x: 0.5, y: 0.45 }} end={{ x: 0.5, y: 1 }} style={StyleSheet.absoluteFill} />
+              <LinearGradient colors={['rgba(0,0,0,0.5)', 'transparent']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 120 }} />
+              <View style={{ position: 'absolute', left: 16, right: 16, bottom: 6 }}>
+                <Text style={{ color: '#fff', fontSize: 40, fontWeight: '900' }}>{R((person && person.name) || actor.name)}</Text>
+                {!!(person && person.known_for_department) && <Text style={{ color: C.dim, fontSize: 17, marginTop: 2 }}>{R(person.known_for_department)}</Text>}
               </View>
-            ) : null}
-            renderItem={({ item: w }) => (
-              <TouchableOpacity style={{ width: colW, opacity: w.local || w.soon ? 1 : 0.45 }} disabled={!w.local} onPress={() => onOpen(w.local)}>
-                <Image source={{ uri: w.poster }} style={{ width: colW, height: colW * 1.48, borderRadius: 12, backgroundColor: C.card }} />
-                {w.local && <View style={[st.statusBadge, { backgroundColor: C.green }]}><Ionicons name="play" size={14} color="#fff" /></View>}
-                {w.soon && <View style={{ position: 'absolute', left: 6, top: colW * 1.48 - 30, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 7, justifyContent: 'center', height: 22 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>{R('Coming soon')}</Text></View>}
-                <Text style={{ color: '#fff', fontWeight: '600', marginTop: 6 }} numberOfLines={2}>{R(w.title)}</Text>
-                <Text style={{ color: C.dim, fontSize: 12 }}>{[w.year, w.character].filter(Boolean).join(' · ')}</Text>
-              </TouchableOpacity>
-            )} />
+            </View>
+            {person && (
+              <View style={{ paddingHorizontal: 16 }}>
+                <View style={{ flexDirection: 'row', marginTop: 14, gap: 26 }}>
+                  {!!person.birthday && <View><Text style={{ color: C.dim, fontWeight: '800', letterSpacing: 1, fontSize: 12 }}>{R('📅 BORN')}</Text><Text style={{ color: '#fff', fontWeight: '700', fontSize: 16, marginTop: 4 }}>{R(fmtD(person.birthday))}</Text></View>}
+                  {!!person.deathday && <View><Text style={{ color: C.dim, fontWeight: '800', letterSpacing: 1, fontSize: 12 }}>{R('DIED')}</Text><Text style={{ color: '#fff', fontWeight: '700', fontSize: 16, marginTop: 4 }}>{R(fmtD(person.deathday))}</Text></View>}
+                  {!!person.place_of_birth && <View style={{ flex: 1 }}><Text style={{ color: C.dim, fontWeight: '800', letterSpacing: 1, fontSize: 12 }}>{R('📍 PLACE OF BIRTH')}</Text><Text style={{ color: '#fff', fontWeight: '700', fontSize: 16, marginTop: 4 }} numberOfLines={2}>{R(person.place_of_birth)}</Text></View>}
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+                  {!!aka && <View style={{ borderWidth: 1, borderColor: '#3a3f4c', borderRadius: 20, paddingVertical: 7, paddingHorizontal: 14 }}><Text style={{ color: '#fff', fontWeight: '700' }}>{R(aka)}</Text></View>}
+                  <View style={{ backgroundColor: 'rgba(46,189,89,0.15)', borderRadius: 20, paddingVertical: 7, paddingHorizontal: 14 }}><Text style={{ color: C.green, fontWeight: '800' }}>{avail} عمل متوفر عندك</Text></View>
+                </View>
+                {!!person.biography && <>
+                  <Text style={{ color: '#fff', fontSize: 24, fontWeight: '900', marginTop: 22 }}>{R('Biography')}</Text>
+                  <Text style={{ color: '#bbb', fontSize: 15, lineHeight: 22, marginTop: 8 }} numberOfLines={more ? undefined : 5}>{R(person.biography)}</Text>
+                  {person.biography.length > 260 && <TouchableOpacity onPress={() => setMore(!more)} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}><Text style={{ color: C.dim, fontWeight: '700', fontSize: 16 }}>{R(more ? 'Less' : 'More')}</Text><Ionicons name={more ? 'chevron-up' : 'chevron-down'} size={18} color={C.dim} style={{ marginLeft: 4 }} /></TouchableOpacity>}
+                </>}
+              </View>
+            )}
+            <Section title="Movies" icon="film-outline" list={movies} />
+            <Section title="TV Shows" icon="tv-outline" list={shows} />
+          </ScrollView>
         )}
-      </SafeAreaView>
+        <SafeAreaView style={{ position: 'absolute', top: 0, left: 16 }} pointerEvents="box-none">
+          <TouchableOpacity onPress={onClose} style={[st.iconBtn, { marginTop: 8 }]}><Ionicons name="chevron-back" size={26} color="#fff" /></TouchableOpacity>
+        </SafeAreaView>
+      </View>
     </Modal>
   );
 }
