@@ -997,9 +997,11 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const jobs = useRef({});
   useEffect(() => { if (dlLoaded) setDls((l) => l.map((x) => (x.status === 'downloading' ? { ...x, status: 'paused' } : x))); }, [dlLoaded]);
   const updDl = (id, patch) => setDls((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)));
-  const runDl = (id, url, file, resumeData) => {
+  const runDl = (id, url, file, resumeData, attempt = 0) => {
     let last = 0;
-    const job = FileSystem.createDownloadResumable(url, file, { headers: { 'User-Agent': UA }, sessionType: FileSystem.FileSystemSessionType.BACKGROUND }, (pr) => {
+    // المحاولة الأولى بالخلفية، وإذا فشلت بنجرّب تحميل عادي من الأول (بعض السيرفرات بترفض تحميل الخلفية)
+    const bg = attempt === 0;
+    const job = FileSystem.createDownloadResumable(url, file, { headers: { 'User-Agent': UA, Accept: '*/*', Connection: 'keep-alive' }, sessionType: bg ? FileSystem.FileSystemSessionType.BACKGROUND : FileSystem.FileSystemSessionType.FOREGROUND }, (pr) => {
       const now = Date.now(); if (now - last < 1000) return; last = now;
       const total = pr.totalBytesExpectedToWrite;
       updDl(id, { progress: total > 0 ? pr.totalBytesWritten / total : 0, size: total, got: pr.totalBytesWritten });
@@ -1008,12 +1010,22 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
     (resumeData ? job.resumeAsync() : job.downloadAsync()).then((r) => {
       if (!r) return; // انوقف مؤقتاً
       if (r.status && r.status >= 400) throw new Error('HTTP ' + r.status);
-      updDl(id, { status: 'done', progress: 1, resumeData: null });
+      return FileSystem.getInfoAsync(file).then((inf) => {
+        // ملف صغير جداً = السيرفر رجّع رسالة خطأ بدل الفيلم
+        if (!inf.exists || (inf.size || 0) < 200000) throw new Error('السيرفر رفض التحميل' + (r.status ? ' (HTTP ' + r.status + ')' : ''));
+        updDl(id, { status: 'done', progress: 1, resumeData: null, size: inf.size, got: inf.size });
+      });
+    }).then(() => {
       delete jobs.current[id];
     }).catch((e) => {
       if (jobs.current[id] && jobs.current[id].__stop) return;
-      updDl(id, { status: 'error', error: String(e.message || e) });
       delete jobs.current[id];
+      if (attempt < 2) {
+        updDl(id, { status: 'downloading', progress: 0, got: 0, resumeData: null, error: null });
+        FileSystem.deleteAsync(file, { idempotent: true }).catch(() => {}).then(() => setTimeout(() => runDl(id, url, file, null, attempt + 1), 1500));
+        return;
+      }
+      updDl(id, { status: 'error', error: String((e && e.message) || e) });
     });
   };
   const dl = {
@@ -1031,7 +1043,11 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
       try { const sv = await j.pauseAsync(); updDl(id, { status: 'paused', resumeData: sv && sv.resumeData }); } catch (e) { updDl(id, { status: 'paused' }); }
       delete jobs.current[id];
     },
-    resume: (x) => { updDl(x.id, { status: 'downloading', error: null }); runDl(x.id, x.url, x.file, x.resumeData); },
+    resume: (x) => {
+      updDl(x.id, { status: 'downloading', error: null });
+      if (x.status === 'error') { FileSystem.deleteAsync(x.file, { idempotent: true }).catch(() => {}).then(() => runDl(x.id, x.url, x.file, null, 1)); updDl(x.id, { progress: 0, got: 0, resumeData: null }); }
+      else runDl(x.id, x.url, x.file, x.resumeData);
+    },
     remove: async (x) => {
       const j = jobs.current[x.id];
       if (j) { j.__stop = true; try { await j.pauseAsync(); } catch (e) {} delete jobs.current[x.id]; }
@@ -2747,7 +2763,7 @@ const TOP_LISTS = [['movie_all', '🌟 توب كل الأفلام'], ['series_al
 function dlStatusText(x) {
   if (!x) return '';
   if (x.status === 'done') return `✅ محمّل · ${fmtSize(x.size)}`;
-  if (x.status === 'error') return '⚠️ فشل التحميل';
+  if (x.status === 'error') return '⚠️ فشل التحميل' + (x.error ? R(' · ' + String(x.error).slice(0, 60)) : '');
   const pct = Math.round((x.progress || 0) * 100);
   return `${x.status === 'paused' ? '⏸ موقوف' : '⬇️ عم يتحمّل'} ${pct}%${x.size ? ` · ${fmtSize(x.got)} / ${fmtSize(x.size)}` : ''}`;
 }
@@ -2977,9 +2993,10 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
   useEffect(() => { if (topSig && active) { try { const r = topRef.current; r && (r.scrollToOffset ? r.scrollToOffset({ offset: 0, animated: true }) : r.scrollTo({ y: 0, animated: true })); } catch (e) {} } }, [topSig]);
   const [view, setView] = usePersist('listview', 'grid');
   const [mode, setMode] = useState('list');
-  const [type, setType] = useState('all');
+  const [type, setType] = useState('movie');
   const [region, setRegion] = useState('all');
-  const [status, setStatusF] = useState('all');
+  // اللي حضرته ما بيظهر إلا لما تختار "شاهدته" أو "كل الحالات"
+  const [status, setStatusF] = useState('later');
   const [sort, setSort] = useState('added');
   // نجيب التصنيف المحدّث من المكتبة (العناصر القديمة بقائمتي ما كان فيها تصنيف هندي)
   const fresh = useMemo(() => { const m = new Map(); d.movies.forEach((x) => m.set('movie' + x.stream_id, x)); d.series.forEach((x) => m.set('series' + x.series_id, x)); return m; }, [d]);
@@ -3028,13 +3045,25 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
         </View>
         <Text style={{ color: C.dim }}>{mode === 'list' ? list.length : mode === 'top' ? top.length : mode === 'rates' ? Object.keys(epMine || {}).length : dl.list.length}</Text>
       </View>
+      {mode === 'list' && (
+        <View style={{ flexDirection: 'row', marginHorizontal: 16, marginBottom: 10, backgroundColor: C.card, borderRadius: 14, padding: 4 }}>
+          {[['movie', 'أفلام', 'film-outline'], ['series', 'مسلسلات', 'tv-outline']].map(([k, l, ic]) => {
+            const n = all.filter((x) => x.type === k && (status === 'all' || (x.status || 'later') === status)).length;
+            return (
+              <TouchableOpacity key={k} onPress={() => { tick(); setType(k); }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: 11, backgroundColor: type === k ? C.red : 'transparent' }}>
+                <Ionicons name={ic} size={17} color="#fff" />
+                <Text style={{ color: '#fff', fontWeight: '800', marginLeft: 6 }}>{l}</Text>
+                <Text style={{ color: type === k ? '#fff' : C.dim, fontWeight: '700', marginLeft: 6 }}>{n}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
         {mode === 'top' && <NavPick label="القائمة" value={topList} onChange={setTopList} options={TOP_LISTS.map(([k, l]) => [k, `${l} (${((myTop || {})[k] || []).length})`])} />}
         {mode === 'top' && top.length > 0 && <TouchableOpacity style={st.navBtn} onPress={shareTop} disabled={sharing}>{sharing ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="share-outline" size={16} color="#fff" />}<Text style={{ color: '#fff', marginLeft: 6, fontWeight: '700', fontSize: 13 }}>مشاركة</Text></TouchableOpacity>}
-        {mode === 'list' && <NavPick label="النوع" value={type} onChange={setType} options={[['all', 'الكل'], ['movie', '🎬 أفلام'], ['series', '📺 مسلسلات']]} />}
         {mode === 'list' && <NavPick label="التصنيف" value={region} onChange={setRegion} options={[['all', 'كل التصنيفات'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['indian', '🇮🇳 هندي'], ['anime', '🍥 انمي']]} />}
-        {mode === 'list' && <NavPick label="الحالة" value={status} onChange={setStatusF} options={[['all', 'كل الحالات'], ['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته']]} />}
-        {mode === 'list' && <TouchableOpacity style={st.navBtn} onPress={() => { tick(); setView(view === 'rows' ? 'grid' : 'rows'); }}><Ionicons name={view === 'rows' ? 'grid' : 'list'} size={16} color="#fff" /></TouchableOpacity>}
+        {mode === 'list' && <NavPick label="الحالة" value={status} onChange={setStatusF} options={[['later', '🕘 بدي أشوفه'], ['watched', '✅ شاهدته'], ['all', 'كل الحالات']]} />}
         {mode === 'list' && <NavPick label="الترتيب" value={sort} onChange={setSort} options={[['added', '↓ آخر إضافة'], ['name', 'أ-ي الاسم'], ['rating', '★ التقييم'], ['mine', '⭐ تقييمي'], ['year', '📅 السنة']]} />}
       </ScrollView>
       {sharing && <View style={{ position: 'absolute', left: -2000, top: 0 }} pointerEvents="none"><TopShareCard cardRef={shareRef} title={((TOP_LISTS.find(([k]) => k === topList) || [])[1] || '').replace(/^\S+\s/, '')} items={top} /></View>}
@@ -3085,6 +3114,12 @@ function MyList({ d, fav, setStatus, toggleFav, openDetail, openPlayer, newEps, 
                 </TouchableOpacity>
               </>} />
           )} />
+      )}
+      {mode === 'list' && (
+        <TouchableOpacity activeOpacity={0.8} onPress={() => { tick(); setView(view === 'rows' ? 'grid' : 'rows'); }}
+          style={{ position: 'absolute', right: 18, bottom: 118, width: 52, height: 52, borderRadius: 26, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } }}>
+          <Ionicons name={view === 'rows' ? 'grid' : 'list'} size={24} color="#fff" />
+        </TouchableOpacity>
       )}
     </SafeAreaView>
   );
