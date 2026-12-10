@@ -1260,7 +1260,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   if (!d) return <HomeSkeleton />;
   if (false) return <Center><Avatar av={profile.avatar} size={80} /><ActivityIndicator color={C.red} size="large" style={{ marginTop: 20 }} /><Text style={{ color: C.dim, marginTop: 12 }}>جاري تحميل القنوات والأفلام…</Text></Center>;
 
-  const actorEl = actor ? <ActorModal {...{ d, tmdbKey }} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { setActor(null); later(() => { setDetail(null); later(() => setDetail(x)); }); }} /> : null;
+  const actorEl = actor ? <ActorModal {...{ d, tmdbKey }} actor={actor} onClose={() => setActor(null)} onOpen={(x) => { const back = { actor, prev: detail }; setActor(null); later(() => { setDetail(null); later(() => setDetail({ ...x, back })); }); }} /> : null;
   const removeProg = (k) => { const prev = prog; setProg((pp) => { const n = { ...pp }; delete n[k]; return n; }); showUndo('انشال من متابعة المشاهدة', () => setProg(() => prev)); };
   const playerEl = player ? <PlayerModal p={player} onClose={() => setPlayer(null)} onProgress={saveProg} onWatched={addWatch} /> : null;
   const common = { d, acc, fav, toggleFav, setStatus, prog, tmdbKey, omdbKey, openPlayer: setPlayer, openDetail: setDetail, openActor: setActor, newEps, markSeen, rems, setRems, myRates, setMyRate, epMine, setEpMineV, myTop, setMyTop, dl, undo: showUndo, topSig, removeProg };
@@ -1282,7 +1282,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
         </View>
       )}
       {/* المشغّل لازم يفتح جوّا صفحة التفاصيل إذا كانت مفتوحة، لأن iOS ما بيعرض نافذتين فوق بعض */}
-      {detail && <Detail {...common} key={detail.type + idOf(detail.type, detail.item)} x={detail} onClose={() => setDetail(null)} overlay={<>{actorEl}{playerEl}</>} />}
+      {detail && <Detail {...common} key={detail.type + idOf(detail.type, detail.item)} x={detail} onClose={() => { const b = detail && detail.back; setDetail(null); if (b && b.prev) later(() => { setDetail(b.prev); later(() => setActor(b.actor)); }); }} overlay={<>{actorEl}{playerEl}</>} />}
       {!detail && actorEl}
       {!detail && playerEl}
       {quick && <QuickView {...common} x={quick} onClose={() => setQuick(null)} onOpen={(x) => { setQuick(null); later(() => setDetail(x)); }} />}
@@ -2467,7 +2467,7 @@ function Live({ d, acc, fav, toggleFav, recent, setRecent, hidden, setHidden, op
           <TouchableOpacity style={st.iconBtn} onPress={() => setManage(true)}><Ionicons name="eye-off-outline" size={22} color="#fff" /></TouchableOpacity>
         </View>
       </View>
-      {searching && <TextInput style={[st.input, { marginHorizontal: 16, width: undefined }]} placeholder="ابحث عن قناة…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
+      {searching && <SearchInput wrap={{ marginHorizontal: 16, marginBottom: 10 }} style={[st.input, { width: undefined }]} placeholder="ابحث عن قناة…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
 
       {cur && active && (
         <View style={{ marginBottom: 6 }}>
@@ -2653,7 +2653,7 @@ function Vod({ d, type, fav, openDetail, tmdbKey, active, topSig }) {
           <TouchableOpacity style={st.iconBtn} onPress={() => { setSearching(!searching); setQ(''); }}><Ionicons name={searching ? 'close' : 'search'} size={22} color="#fff" /></TouchableOpacity>
         </View>
       </View>
-      {searching && <TextInput style={[st.input, { marginHorizontal: 16, width: undefined }]} placeholder="ابحث…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
+      {searching && <SearchInput wrap={{ marginHorizontal: 16, marginBottom: 10 }} style={[st.input, { width: undefined }]} placeholder="ابحث…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} />}
       <TouchableOpacity style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, marginBottom: 6 }} onPress={() => setPick(true)}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Text style={st.h2}>{catName}</Text><Ionicons name="chevron-down" size={20} color="#fff" style={{ marginLeft: 6 }} />
@@ -3578,6 +3578,15 @@ function didYouMean(d, q) {
   return bs >= 0.6 ? best : null;
 }
 // ───────── البحث الموحّد ─────────
+// خانة بحث مع زر ✕ يمسح الكلام
+function SearchInput({ value, onChangeText, wrap, style, ...p }) {
+  return (
+    <View style={[{ justifyContent: 'center' }, wrap]}>
+      <TextInput {...p} value={value} onChangeText={onChangeText} clearButtonMode="never" style={[style, { paddingRight: 44, marginBottom: 0 }]} />
+      {!!value && <TouchableOpacity hitSlop={10} onPress={() => { tick(); onChangeText(''); }} style={{ position: 'absolute', right: 10, width: 26, height: 26, borderRadius: 13, backgroundColor: '#3a3f4c', alignItems: 'center', justifyContent: 'center' }}><Ionicons name="close" size={16} color="#fff" /></TouchableOpacity>}
+    </View>
+  );
+}
 function SearchScreen({ d, acc, openPlayer, openDetail, openActor, tmdbKey, onBack, topSig, active }) {
   const topRef = useRef(null);
   useEffect(() => { if (topSig && active) { try { topRef.current && topRef.current.scrollTo({ y: 0, animated: true }); } catch (e) {} } }, [topSig]);
@@ -3608,7 +3617,7 @@ function SearchScreen({ d, acc, openPlayer, openDetail, openActor, tmdbKey, onBa
       <EdgeBack onBack={onBack} />
       <View style={[st.header, { gap: 10 }]}>
         <TouchableOpacity onPress={onBack} style={st.iconBtn}><Ionicons name="chevron-back" size={24} color="#fff" /></TouchableOpacity>
-        <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="قنوات، أفلام، مسلسلات، ممثلين…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} returnKeyType="search" onSubmitEditing={remember} onBlur={remember} clearButtonMode="while-editing" />
+        <SearchInput wrap={{ flex: 1 }} style={[st.input, { marginBottom: 0 }]} placeholder="قنوات، أفلام، مسلسلات، ممثلين…" placeholderTextColor={C.dim} value={q} onChangeText={setQ} autoFocus autoCorrect={false} returnKeyType="search" onSubmitEditing={remember} onBlur={remember} />
       </View>
       <Text style={{ color: C.dim, fontSize: 12, paddingHorizontal: 16 }}>🎤 للبحث بالصوت: اكبس زر المايك بالكيبورد واحكي الاسم</Text>
       <ScrollView ref={topRef} contentContainerStyle={{ paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
@@ -4124,11 +4133,18 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
 }
 
 // ───────── صفحة الممثل وأعماله ─────────
+const ACTOR_CACHE = {};
+// برامج حوارية، أخبار، واقع، وظهور بشخصه (Self) ما بتنحسب أعمال
+const NOT_WORK = new Set([10767, 10763, 10764]);
+const isSelf = (c = '') => /\bself\b|himself|herself|themselves|narrator/i.test(c);
 function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
-  const [person, setPerson] = useState(null);
-  const [works, setWorks] = useState(null);
+  const ck = String(actor.id || actor.name);
+  const cached = ACTOR_CACHE[ck];
+  const [person, setPerson] = useState(cached ? cached.person : null);
+  const [works, setWorks] = useState(cached ? cached.works : null);
   const [err, setErr] = useState('');
   useEffect(() => {
+    if (cached) return;
     if (!tmdbKey) { setErr('لعرض أعمال الممثل، أضف مفتاح TMDB المجاني من الإعدادات (زر الترس بالرئيسية).'); return; }
     (async () => {
       try {
@@ -4138,16 +4154,22 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
         const [p, cr] = await Promise.all([tmdb(tmdbKey, `/person/${pid}`), tmdb(tmdbKey, `/person/${pid}/combined_credits`, '&language=en-US')]);
         setPerson(p);
         const seen = new Set();
-        const list = ((cr && cr.cast) || []).filter((w) => w.poster_path && !seen.has(w.id) && seen.add(w.id))
+        const today = new Date().toISOString().slice(0, 10);
+        const list = ((cr && cr.cast) || [])
+          .filter((w) => !(w.genre_ids || []).some((g) => NOT_WORK.has(g)) && !isSelf(w.character || '') && !(w.media_type === 'tv' && (w.genre_ids || []).includes(99)))
+          .filter((w) => w.poster_path && !seen.has(w.id) && seen.add(w.id))
           .map((w) => {
             const title = w.title || w.name || '';
             // متوفر = موجود على السيرفر وبالعربي (مترجم أو مدبلج أو عربي أصلي)
             const m = d.titles.get(norm(title)) || d.titles.get(norm(w.original_title || w.original_name || ''));
             const local = m && m.item && m.item.ar ? m : null;
-            return { id: w.id, title, year: (w.release_date || w.first_air_date || '').slice(0, 4), poster: tmdbImg(w.poster_path, 'w342'), character: w.character, local, pop: w.popularity || 0 };
+            const date = w.release_date || w.first_air_date || '';
+            const soon = !date || date > today;
+            return { id: w.id, title, year: date.slice(0, 4), poster: tmdbImg(w.poster_path, 'w342'), character: w.character, local, soon, pop: w.popularity || 0 };
           })
-          .sort((a, b) => (b.local ? 1 : 0) - (a.local ? 1 : 0) || b.pop - a.pop);
+          .sort((a, b) => (b.local ? 1 : 0) - (a.local ? 1 : 0) || (a.soon ? 1 : 0) - (b.soon ? 1 : 0) || b.pop - a.pop);
         setWorks(list);
+        ACTOR_CACHE[ck] = { person: p, works: list, y: 0 };
       } catch (e) { setErr('تعذّر الاتصال بـ TMDB.'); }
     })();
   }, []);
@@ -4163,7 +4185,9 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
         {!!err && <Text style={{ color: C.dim, textAlign: 'center', padding: 30, lineHeight: 22 }}>{err}</Text>}
         {!err && !works && <ActivityIndicator color={C.red} style={{ marginTop: 40 }} />}
         {works && (
-          <FlatList data={works} numColumns={COLS} keyExtractor={(w) => String(w.id)} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
+          <FlatList data={works} numColumns={COLS} keyExtractor={(w) => String(w.id)}
+            contentOffset={{ x: 0, y: (cached && cached.y) || 0 }} scrollEventThrottle={64}
+            onScroll={(e) => { if (ACTOR_CACHE[ck]) ACTOR_CACHE[ck].y = e.nativeEvent.contentOffset.y; }} columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
             contentContainerStyle={{ gap: 16, paddingBottom: 60 }}
             ListHeaderComponent={person ? (
               <View style={{ flexDirection: 'row', padding: 16 }}>
@@ -4176,9 +4200,10 @@ function ActorModal({ actor, tmdbKey, d, onClose, onOpen }) {
               </View>
             ) : null}
             renderItem={({ item: w }) => (
-              <TouchableOpacity style={{ width: colW, opacity: w.local ? 1 : 0.45 }} disabled={!w.local} onPress={() => onOpen(w.local)}>
+              <TouchableOpacity style={{ width: colW, opacity: w.local || w.soon ? 1 : 0.45 }} disabled={!w.local} onPress={() => onOpen(w.local)}>
                 <Image source={{ uri: w.poster }} style={{ width: colW, height: colW * 1.48, borderRadius: 12, backgroundColor: C.card }} />
                 {w.local && <View style={[st.statusBadge, { backgroundColor: C.green }]}><Ionicons name="play" size={14} color="#fff" /></View>}
+                {w.soon && <View style={{ position: 'absolute', left: 6, top: colW * 1.48 - 30, backgroundColor: C.red, borderRadius: 6, paddingHorizontal: 7, justifyContent: 'center', height: 22 }}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>{R('Coming soon')}</Text></View>}
                 <Text style={{ color: '#fff', fontWeight: '600', marginTop: 6 }} numberOfLines={2}>{R(w.title)}</Text>
                 <Text style={{ color: C.dim, fontSize: 12 }}>{[w.year, w.character].filter(Boolean).join(' · ')}</Text>
               </TouchableOpacity>
