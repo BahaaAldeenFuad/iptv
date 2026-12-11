@@ -28,7 +28,7 @@ function serve() {
 }
 
 // ═════════ المشغّل ═════════
-let videoWin = null, overlay = null, proc = null, sock = null, n = 0, buf = '';
+let overlay = null, proc = null, sock = null, n = 0, buf = '';
 let current = null; // معلومات اللي شغّال (العنوان، الحلقات…)
 const st = { t: 0, d: 0, pause: false, vol: 100, mute: false, speed: 1, w: 0, h: 0, fps: 0, tracks: [], buffering: false, cache: 0 };
 const toMain = (m) => { if (win && !win.isDestroyed()) win.webContents.send('mpv', m); };
@@ -39,37 +39,34 @@ function closePlayer(reason) {
   const p = proc; proc = null;
   if (sock) { try { sock.destroy(); } catch (e) {} sock = null; }
   if (p) try { p.kill(); } catch (e) {}
-  if (overlay && !overlay.isDestroyed()) overlay.destroy();
-  if (videoWin && !videoWin.isDestroyed()) videoWin.destroy();
-  overlay = null; videoWin = null; current = null;
+  const ov = overlay; overlay = null; current = null;
+  if (ov && !ov.isDestroyed()) ov.destroy();
   if (reason) toMain({ type: reason });
   if (win && !win.isDestroyed()) { win.show(); win.focus(); }
 }
 
-function syncOverlay() {
-  if (!videoWin || !overlay || videoWin.isDestroyed() || overlay.isDestroyed()) return;
-  overlay.setBounds(videoWin.getContentBounds());
-}
-
+// ملاحظة: Chromium بيرسم فوق أي فيديو مضمّن بنافذته، فـ mpv بيفتح نافذته الخاصة بدون إطار
+// بحجم الشاشة، وطبقة الأزرار الشفافة دايماً فوقها بنفس المكان
+let dispB = null;
 function openWindows() {
   const disp = screen.getDisplayMatching(win.getBounds());
-  videoWin = new BrowserWindow({ x: disp.bounds.x, y: disp.bounds.y, width: disp.bounds.width, height: disp.bounds.height, backgroundColor: '#000', frame: false, fullscreen: true, show: true, title: 'IPTV Player', icon: path.join(WEB, 'icon.png'), webPreferences: { backgroundThrottling: false } });
-  videoWin.loadURL('data:text/html,<body style="background:#000;margin:0"></body>');
-  overlay = new BrowserWindow({ parent: videoWin, transparent: true, frame: false, resizable: false, movable: false, hasShadow: false, skipTaskbar: true, focusable: true, backgroundColor: '#00000000',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), webSecurity: false, contextIsolation: true } });
+  dispB = disp.bounds;
+  overlay = new BrowserWindow({ x: dispB.x, y: dispB.y, width: dispB.width, height: dispB.height, transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
+    skipTaskbar: false, focusable: true, show: false, title: 'IPTV Player', icon: path.join(WEB, 'icon.png'), backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), webSecurity: false, contextIsolation: true, backgroundThrottling: false } });
+  overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.loadURL('http://127.0.0.1:' + port + '/player.html');
-  ['move', 'resize', 'enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore'].forEach((e) => videoWin.on(e, () => setTimeout(syncOverlay, 30)));
-  videoWin.on('focus', () => overlay && !overlay.isDestroyed() && overlay.focus());
-  videoWin.on('closed', () => { if (proc || overlay) closePlayer('closed'); });
-  setTimeout(syncOverlay, 60);
+  overlay.once('ready-to-show', () => { overlay.show(); overlay.focus(); });
+  overlay.on('closed', () => { overlay = null; if (proc) closePlayer('closed'); });
   win.hide();
 }
 
 function startMpv(o) {
   const pipe = '\\\\.\\pipe\\iptv-mpv-' + process.pid + '-' + (++n);
-  const hwnd = videoWin.getNativeWindowHandle();
-  const wid = hwnd.length >= 8 ? hwnd.readBigUInt64LE(0).toString() : String(hwnd.readUInt32LE(0));
-  const args = [o.url, '--wid=' + wid, '--input-ipc-server=' + pipe, '--idle=yes', '--keep-open=yes', '--osc=no', '--osd-level=0', '--input-default-bindings=no', '--input-vo-keyboard=no', '--cursor-autohide=no',
+  const g = dispB || screen.getPrimaryDisplay().bounds;
+  const sf = screen.getDisplayMatching(g).scaleFactor || 1;
+  const args = [o.url, '--border=no', '--ontop', '--force-window=immediate', '--title=IPTV Video', '--keepaspect-window=no', '--auto-window-resize=no',
+    `--geometry=${Math.round(g.width * sf)}x${Math.round(g.height * sf)}+${Math.round(g.x * sf)}+${Math.round(g.y * sf)}`, '--input-ipc-server=' + pipe, '--idle=yes', '--keep-open=yes', '--osc=no', '--osd-level=0', '--input-default-bindings=no', '--input-vo-keyboard=no', '--cursor-autohide=no',
     '--cache=yes', '--demuxer-max-bytes=200MiB', '--demuxer-readahead-secs=30', '--slang=ar,ara,en,eng', '--alang=ar,ara,en,eng', '--sub-auto=fuzzy',
     '--sub-font=Segoe UI', '--sub-font-size=' + (o.subSize || 46), '--sub-border-size=3', '--sub-shadow-offset=1', '--sub-margin-y=40', '--hwdec=auto-safe', '--network-timeout=25', '--msg-level=all=no', '--volume=' + st.vol];
   if (o.ua) args.push('--user-agent=' + o.ua);
@@ -82,7 +79,7 @@ function startMpv(o) {
   const tryConnect = (k) => {
     if (proc !== me) return;
     const s = net.connect(pipe);
-    s.on('connect', () => { sock = s; props.forEach((p, i) => mpvCmd(['observe_property', i + 1, p])); });
+    s.on('connect', () => { sock = s; props.forEach((p, i) => mpvCmd(['observe_property', i + 1, p])); [300, 1200, 3000].forEach((ms) => setTimeout(() => { if (overlay && !overlay.isDestroyed()) { overlay.setAlwaysOnTop(true, 'screen-saver'); overlay.moveTop(); overlay.focus(); } }, ms)); });
     s.on('data', (d) => {
       buf += d.toString();
       let i;
@@ -123,7 +120,7 @@ function onProp(name, v) {
 ipcMain.on('mpv-play', (e, o) => {
   current = o;
   st.t = 0; st.d = 0; st.w = 0; st.h = 0; st.fps = 0; st.tracks = [];
-  if (proc && sock && videoWin && !videoWin.isDestroyed()) {
+  if (proc && sock && overlay && !overlay.isDestroyed()) {
     // نفس المشغّل مفتوح: نبدّل الملف بس (الحلقة التالية مثلاً)
     if (o.ua) mpvCmd(['set_property', 'user-agent', o.ua]);
     mpvCmd(['set_property', 'start', o.start > 5 ? String(Math.floor(o.start)) : 'none']);
@@ -143,7 +140,7 @@ ipcMain.on('mpv-cmd', (e, c) => mpvCmd(c));
 ipcMain.on('p-ready', () => { toOverlay('p-info', current); toOverlay('p-state', { ...st }); });
 ipcMain.on('p-close', () => { toMain({ type: 'closed', t: st.t, d: st.d }); closePlayer(); });
 ipcMain.on('p-action', (e, a) => toMain({ type: 'action', ...a })); // الحلقة التالية / حلقة من القائمة
-ipcMain.on('p-fullscreen', () => { if (videoWin) videoWin.setFullScreen(!videoWin.isFullScreen()); });
+ipcMain.on('p-fullscreen', () => {});
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
