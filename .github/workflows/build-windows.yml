@@ -1,0 +1,53 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/build-windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download mpv
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL=$(gh api repos/shinchiro/mpv-winbuild-cmake/releases/latest --jq '.assets[] | select(.name | test("^mpv-x86_64-[0-9].*\\.7z$")) | .browser_download_url' | head -1)
+          echo "mpv: $URL"
+          curl -sL "$URL" -o mpv.7z
+          mkdir -p desktop/mpv
+          7z x mpv.7z -odesktop/mpv -y > /dev/null
+          test -f desktop/mpv/mpv.exe
+
+      - name: Build installer
+        run: |
+          cp icon.png desktop/icon.png
+          cp icon.png desktop/web/icon.png
+          cd desktop
+          npm install
+          npm run dist
+          cp dist/IPTV-Setup.exe "$GITHUB_WORKSPACE/IPTV-Setup.exe"
+          ls -lh "$GITHUB_WORKSPACE/IPTV-Setup.exe"
+
+      - name: Publish to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: IPTV (latest build)
+          make_latest: true
+          files: IPTV-Setup.exe
