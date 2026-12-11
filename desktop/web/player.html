@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Player</title>
+<link rel="stylesheet" href="player.css">
+</head>
+<body>
+<div id="root" class="show">
+  <div class="shade top"></div><div class="shade bot"></div>
+  <div class="topbar">
+    <button class="ib" id="back" title="رجوع (Esc)">✕</button>
+    <div class="ttl"><div id="title" class="ltr"></div><div id="sub" class="ltr"></div></div>
+    <div class="badges" id="badges"></div>
+    <button class="ib" id="epsBtn" title="الحلقات">☰</button>
+    <button class="ib" id="fsBtn" title="ملء الشاشة (F)">⛶</button>
+  </div>
+  <div class="mid">
+    <button class="cb" id="rw" title="رجوع 10 ثواني (←)"><span>↺</span><small>10</small></button>
+    <button class="cb big" id="pp" title="تشغيل/إيقاف (Space)">❚❚</button>
+    <button class="cb" id="ff" title="تقديم 10 ثواني (→)"><span>↻</span><small>10</small></button>
+  </div>
+  <div class="spin hidden" id="spin"></div>
+  <div class="err hidden" id="err">ما اشتغل الرابط<button id="retry">إعادة المحاولة</button></div>
+  <div class="bottom">
+    <div class="seekrow" id="seekrow">
+      <span id="cur" class="ltr">0:00</span>
+      <div class="seek" id="seek"><div class="buf" id="buf"></div><div class="fill" id="fill"></div><div class="knob" id="knob"></div><div class="tip ltr hidden" id="tip">0:00</div></div>
+      <span id="rem" class="ltr">-0:00</span>
+    </div>
+    <div class="ctrl">
+      <div class="grp">
+        <button class="tb" id="volBtn" title="كتم (M)">🔊</button>
+        <input type="range" id="vol" min="0" max="130" value="100">
+        <span class="live hidden" id="liveTag">● مباشر</span>
+      </div>
+      <div class="grp">
+        <button class="tb" id="speedBtn" title="السرعة">1x</button>
+        <button class="tb" id="ccBtn" title="الصوت والترجمة">💬 صوت وترجمة</button>
+        <button class="tb" id="sleepBtn" title="مؤقت النوم">🌙</button>
+        <button class="tb" id="aspBtn" title="ملاءمة الشاشة">⤢</button>
+        <button class="tb hidden" id="nextBtn" title="الحلقة التالية (N)">⏭ الحلقة التالية</button>
+      </div>
+    </div>
+  </div>
+</div>
+<button class="skip hidden" id="skip">تخطّي المقدمة ⏭</button>
+<div class="nextcard hidden" id="nextcard">
+  <div class="nc-t">الحلقة التالية</div><div class="nc-n ltr" id="ncName"></div>
+  <div class="nc-b"><button id="ncPlay">▶ شغّل الآن <span id="ncCount"></span></button><button id="ncHide">إخفاء</button></div>
+</div>
+<div class="panel hidden" id="panel"></div>
+<div class="osd hidden" id="osd"></div>
+<script src="player.js"></script>
+</body>
+</html>

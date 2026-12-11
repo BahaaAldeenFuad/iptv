@@ -36,52 +36,58 @@ const findItem = (kind, id) => (kind === 'movie' ? S.d.movies : kind === 'series
 // ═════════ التشغيل عن طريق mpv ═════════
 let playing = null;
 function play(o) {
-  // o: { url, title, key, start, onEnd }
+  // o: { url, title, subtitle, key, start, meta, kind, episodes, idx, next, onEnd, onNext, onPick }
   if (!D) { toast('التشغيل بيشتغل بتطبيق الويندوز بس'); return; }
   playing = o;
-  D.play({ url: o.url, ua: UA, start: o.start || 0, title: o.title });
-  renderPlaying();
+  D.play({ url: o.url, ua: UA, start: o.start || 0, title: o.title, subtitle: o.subtitle || '', kind: o.kind, episodes: o.episodes || null, idx: o.idx, next: o.next || null });
 }
 if (D) D.on((m) => {
   if (!playing) return;
   if (m.type === 'time' && playing.key && m.d > 0) {
     const now = Date.now();
-    if (!playing.lastSave || now - playing.lastSave > 5000) { playing.lastSave = now; saveProg(playing.key, { pos: m.t, dur: m.d, ...playing.meta }); }
+    if (!playing.lastSave || now - playing.lastSave > 5000) { playing.lastSave = now; saveProg(playing.key, { pos: m.t, dur: m.d, done: m.d - m.t < 60, ...playing.meta }); }
     playing.pos = m.t; playing.dur = m.d;
   } else if (m.type === 'end') {
     if (playing.key) saveProg(playing.key, { pos: playing.dur || 0, dur: playing.dur || 1, done: true, ...playing.meta });
-    const next = playing.onEnd; playing = null; renderPlaying(); refreshPage();
-    if (next) next();
+    if (playing.onEnd) playing.onEnd(); else { D.stop(); playing = null; refreshPage(); }
+  } else if (m.type === 'action') {
+    if (m.act === 'next' && playing.onNext) playing.onNext();
+    else if (m.act === 'play' && playing.onPick) playing.onPick(m.idx);
+    else if (m.act === 'retry') play({ ...playing, start: playing.pos || playing.start });
   } else if (m.type === 'closed' || m.type === 'error') {
-    if (m.type === 'error') toast('ما اشتغل الرابط');
-    if (playing && playing.key && playing.pos) saveProg(playing.key, { pos: playing.pos, dur: playing.dur, ...playing.meta });
-    playing = null; renderPlaying(); refreshPage();
+    if (m.type === 'error') return; // المشغّل بيعرض الخطأ وزر إعادة المحاولة
+    if (playing && playing.key && playing.pos) saveProg(playing.key, { pos: playing.pos, dur: playing.dur, done: playing.dur - playing.pos < 60, ...playing.meta });
+    playing = null; refreshPage();
   }
 });
-function renderPlaying() {
-  let el = $('.playing');
-  if (!playing) { el && el.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.className = 'playing'; document.body.appendChild(el); }
-  el.innerHTML = `<span class="dot"></span><span class="ltr">${esc(playing.title)}</span><button class="btn more" style="padding:4px 12px;font-size:13px" onclick="stopPlay()">إيقاف</button>`;
-}
-function stopPlay() { D && D.stop(); playing = null; renderPlaying(); }
+function stopPlay() { D && D.stop(); playing = null; }
 
 function playMovie(x, fromStart) {
   const key = 'movie' + x.id; const p = progs()[key];
-  play({ url: vodUrl(acc(), x.id, x.container_extension), title: x.title, key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id } });
+  play({ url: vodUrl(acc(), x.id, x.container_extension), title: x.title, subtitle: x.year || '', kind: 'movie', key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id } });
 }
-async function playEpisode(series, eps, idx, fromStart) {
+function playEpisode(series, eps, idx, fromStart) {
   const ep = eps[idx]; if (!ep) return;
   const key = 'ep' + ep.id; const p = progs()[key];
+  const label = (e) => `S${e.season} · E${e.episode_num}`;
+  const pr = progs();
+  const list = eps.map((e) => ({ season: String(e.season), label: label(e), title: e.title || '', thumb: (e.info && e.info.movie_image) || series.img, prog: pr['ep' + e.id] ? (pr['ep' + e.id].done ? 1 : pr['ep' + e.id].pos / pr['ep' + e.id].dur) : 0 }));
+  const nx = eps[idx + 1];
   play({
-    url: epUrl(acc(), ep.id, ep.container_extension), title: `${series.title} · S${ep.season}E${ep.episode_num}`, key,
+    url: epUrl(acc(), ep.id, ep.container_extension), title: series.title, subtitle: `${label(ep)}${ep.title ? ' — ' + ep.title : ''}`, kind: 'ep', key,
     start: !fromStart && p && !p.done ? p.pos : 0,
     meta: { kind: 'ep', series: series.id, season: ep.season, ep: ep.episode_num, idx },
-    onEnd: () => { if (eps[idx + 1]) { toast('الحلقة التالية ▶'); setTimeout(() => playEpisode(series, eps, idx + 1, true), 1500); } },
+    episodes: list, idx, next: nx ? { label: `${label(nx)}${nx.title ? ' — ' + nx.title : ''}` } : null,
+    onEnd: () => { if (nx) playEpisode(series, eps, idx + 1, true); else { D.stop(); playing = null; refreshPage(); } },
+    onNext: () => nx && playEpisode(series, eps, idx + 1, true),
+    onPick: (i) => playEpisode(series, eps, i),
   });
   const sp = P('sprog', {}); sp[series.id] = { idx, season: ep.season, at: Date.now() }; setP('sprog', sp);
 }
-function playLive(ch) { play({ url: liveUrl(acc(), ch.id), title: ch.title }); const r = P('recentLive', []).filter((i) => i !== ch.id); r.unshift(ch.id); setP('recentLive', r.slice(0, 20)); }
+function playLive(ch) {
+  play({ url: liveUrl(acc(), ch.id), title: ch.title, subtitle: parseName(ch.cat).clean, kind: 'live' });
+  const r = P('recentLive', []).filter((i) => i !== ch.id); r.unshift(ch.id); setP('recentLive', r.slice(0, 20));
+}
 
 // ═════════ الدخول ═════════
 function renderLogin(err = '') {
