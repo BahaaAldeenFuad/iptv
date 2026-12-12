@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   View, Text as RNText, TextInput as RNTextInput, TouchableOpacity as RNTouchable, FlatList, ScrollView, Image as RNImage, Modal,
-  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable as RNPressable, PanResponder, Linking, Switch, Platform, AppState,
+  ActivityIndicator, StyleSheet, Dimensions, StatusBar, Alert as RNAlert, SafeAreaView, Animated, Pressable as RNPressable, PanResponder, Linking, Switch, Platform, AppState, Share,
 } from 'react-native';
 import * as Brightness from 'expo-brightness';
 import * as Haptics from 'expo-haptics';
@@ -973,6 +973,129 @@ function prepare(lc, ls, vc, vs, sc, ss) {
   };
 }
 
+// ═════════ المزامنة مع الآيفون عن طريق Firebase (Firestore REST) ═════════
+// نفس الخوارزمية موجودة بتطبيق الآيفون. البيانات بصيغة مشتركة:
+// { list:{'movie:ID':{s,at}}, prog:{'movie:ID'|'ep:ID':{pos,dur,at,...}}, rate:{'movie:ID':{v,at}}, eprate:{SID:{eps,counts,name,img,at}}, top:{key:{ids,at}}, live:{ids,at} }
+const FB_KEY = 'AIzaSyAVi-y75snUp4wvnjP2sj1xqM_K_OvUQBM';
+const FB_PROJECT = 'iptv-sync-6560f';
+const fbUrl = (code) => `https://firestore.googleapis.com/v1/projects/${FB_PROJECT}/databases/(default)/documents/sync/${encodeURIComponent(code)}?key=${FB_KEY}`;
+async function fbGet(code) {
+  const r = await fetch(fbUrl(code));
+  if (r.status === 404) return {};
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  try { return JSON.parse(((j.fields || {}).data || {}).stringValue || '{}'); } catch (e) { return {}; }
+}
+async function fbPut(code, obj) {
+  const r = await fetch(fbUrl(code), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { data: { stringValue: JSON.stringify(obj) }, at: { integerValue: String(Date.now()) } } }) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+}
+const newSyncCode = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 28; i++) s += a[Math.floor(Math.random() * a.length)]; return s; };
+const pkey = (name) => String(name || 'p').trim().toLowerCase();
+
+// دمج: لكل عنصر الأحدث بيربح، والحذف بينحفظ كـ {del:1}
+function syncMerge(local, remote, last) {
+  local = local || {}; remote = remote || {}; last = last || {};
+  const now = Date.now(); const out = {};
+  for (const sec of ['list', 'prog', 'rate', 'eprate']) {
+    const L = local[sec] || {}, R = remote[sec] || {}, Z = last[sec] || {}; const o = {};
+    new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(Z)]).forEach((k) => {
+      let l = L[k]; const r = R[k], z = Z[k];
+      if (!l && z && !z.del) l = { del: 1, at: now }; // انحذف هون من آخر مزامنة
+      else if (!l && z && z.del) l = z;
+      const pick = !l ? r : !r ? l : ((l.at || 0) >= (r.at || 0) ? l : r);
+      if (pick && !(pick.del && now - (pick.at || 0) > 60 * 864e5)) o[k] = pick;
+    });
+    out[sec] = o;
+  }
+  const lw = (lv, rv, zv) => { // قوائم كاملة (التوب والمفضلة)
+    const changed = JSON.stringify(lv || []) !== JSON.stringify((zv && zv.ids) || []);
+    const l = { ids: lv || [], at: changed ? now : ((zv && zv.at) || 0) };
+    return !rv ? l : (l.at >= (rv.at || 0) ? l : rv);
+  };
+  out.top = {};
+  const tk = new Set([...Object.keys(local.top || {}), ...Object.keys(remote.top || {})]);
+  tk.forEach((k) => { out.top[k] = lw((local.top || {})[k], (remote.top || {})[k], (last.top || {})[k]); });
+  out.live = lw(local.live, remote.live, last.live);
+  return out;
+}
+const live_ = (m) => Object.fromEntries(Object.entries(m || {}).filter(([, v]) => v && !v.del));
+
+
+// ───── تحويل بيانات الآيفون للصيغة المشتركة وبالعكس ─────
+const extOf = (u = '') => ((u.match(/\.(\w{2,4})(\?|$)/) || [])[1] || '');
+function phoneToShared({ fav, prog, myTop, myRates, epMine, d, orphans, last }) {
+  const out = { list: {}, prog: {}, rate: {}, eprate: {}, top: {}, live: Object.keys((fav || {}).live || {}) };
+  ['movie', 'series'].forEach((t) => Object.entries((fav || {})[t] || {}).forEach(([id, v]) => { out.list[t + ':' + id] = { s: v.status || 'later', at: v.at || v.addedAt || 0 }; }));
+  const sidOf = (q) => { const x = q && d && d.series.find((z) => z.key === q || z.clean === q); return x ? String(x.series_id) : ''; };
+  Object.entries(prog || {}).forEach(([k, v]) => {
+    const m = v.meta || {};
+    if (k[0] === 'm') out.prog['movie:' + k.slice(1)] = { pos: v.pos, dur: v.dur, at: v.t || 0, ext: extOf(v.url), title: m.title || '', img: m.image || '' };
+    else if (k[0] === 'e') out.prog['ep:' + k.slice(1)] = { pos: v.pos, dur: v.dur, at: v.t || 0, ext: extOf(v.url), sid: m.sid ? String(m.sid) : sidOf(m.base && m.base.q), season: m.season, ep: m.ep, title: (m.base && m.base.title) || m.title || '', img: m.image || '' };
+  });
+  Object.entries(myRates || {}).forEach(([k, v]) => { const mm = k.match(/^(movie|series)(.+)$/); if (mm && v && v.stars) out.rate[mm[1] + ':' + mm[2]] = { v: v.stars * 2, at: v.at || 0, note: v.note || '' }; });
+  Object.entries(epMine || {}).forEach(([sid, v]) => { out.eprate[sid] = { eps: v.eps, counts: v.counts || {}, name: v.name, img: v.cover, at: v.at || 0 }; });
+  Object.entries(myTop || {}).forEach(([k, l]) => { out.top[k] = (l || []).map((z) => String(z.id)); });
+  // عناصر من الجهاز الثاني مش موجودة بسيرفر هالجهاز: منرجّعها كما هي عشان ما تنحذف
+  (orphans || []).forEach(([sec, k]) => { if (last && last[sec] && last[sec][k] && !out[sec][k]) out[sec][k] = last[sec][k]; });
+  return out;
+}
+function phoneFromShared(sh, { d, acc, setFav, setProg, setMyTopRaw, setMyRates, setEpMine }) {
+  const find = (t, id) => (t === 'movie' ? d.movies.find((z) => String(z.stream_id) === id) : t === 'series' ? d.series.find((z) => String(z.series_id) === id) : d.live.find((z) => String(z.stream_id) === id));
+  const orphans = [];
+  const fav = { live: {}, movie: {}, series: {} };
+  Object.entries(live_(sh.list)).forEach(([k, v]) => { const [t, id] = k.split(':'); const it = find(t, id); if (!it) return orphans.push(['list', k]); fav[t][id] = { item: it, addedAt: v.at, at: v.at, status: v.s }; });
+  ((sh.live && sh.live.ids) || []).forEach((id) => { const it = find('live', id); if (it) fav.live[id] = it; });
+  setFav((old) => ({ ...fav, live: { ...fav.live } }));
+  const p = {};
+  Object.entries(live_(sh.prog)).forEach(([k, v]) => {
+    const [t, id] = k.split(':');
+    if (t === 'movie') { const it = find('movie', id); p['m' + id] = { meta: { title: (it && it.clean) || v.title, image: v.img || (it && it.stream_icon), ftype: 'movie', fid: id, kind: 'movie', region: it && it.region }, url: vodUrl(acc, id, v.ext || (it && it.container_extension)), pos: v.pos, dur: v.dur, t: v.at }; }
+    else { const it = v.sid && find('series', v.sid); const nm = (it && it.clean) || v.title; p['e' + id] = { meta: { title: `${nm} - م${v.season || ''} ح${v.ep || ''}`, image: v.img || (it && it.cover), kind: 'series', region: it && it.region, base: { type: 'series', title: nm, q: (it && it.key) || nm }, sid: v.sid, season: v.season, ep: v.ep }, url: epUrl(acc, id, v.ext), pos: v.pos, dur: v.dur, t: v.at }; }
+  });
+  setProg(() => p);
+  const r = {}; Object.entries(live_(sh.rate)).forEach(([k, v]) => { const [t, id] = k.split(':'); r[t + id] = { stars: Math.max(1, Math.min(5, Math.round(v.v / 2))), note: v.note || '', at: v.at }; });
+  setMyRates(() => r);
+  const e = {}; Object.entries(live_(sh.eprate)).forEach(([sid, v]) => { const it = find('series', sid); e[sid] = { eps: v.eps, counts: v.counts, name: v.name, cover: v.img, item: it || undefined, at: v.at }; });
+  setEpMine(() => e);
+  const top = {};
+  Object.entries(sh.top || {}).forEach(([k, v]) => { const t = k.split('_')[0]; top[k] = (v.ids || []).map((id) => { const it = find(t, id); if (!it) { orphans.push(['top', k]); return null; } return { type: t, id, item: it }; }).filter(Boolean); });
+  setMyTopRaw(() => top);
+  return orphans;
+}
+function useCloudSync(st) {
+  const ref = useRef(st); ref.current = st;
+  const busy = useRef(false); const timer = useRef(null); const applying = useRef(false);
+  const run = useCallback(async (quiet = true) => {
+    const s0 = ref.current; if (!s0.d || busy.current) return;
+    const code = await AsyncStorage.getItem('synccode').catch(() => null);
+    if (!code) return;
+    busy.current = true;
+    try {
+      const pk2 = pkey(s0.profile.name);
+      const lastRaw = await AsyncStorage.getItem('synclast_' + s0.profile.id); const last = lastRaw ? JSON.parse(lastRaw) : {};
+      const orRaw = await AsyncStorage.getItem('syncorph_' + s0.profile.id); const orphans = orRaw ? JSON.parse(orRaw) : [];
+      const doc = await fbGet(code);
+      const remote = ((doc.profiles || {})[pk2]) || {};
+      const merged = syncMerge(phoneToShared({ ...s0, orphans, last }), remote, last);
+      applying.current = true;
+      const orph = phoneFromShared(merged, s0);
+      setTimeout(() => { applying.current = false; }, 1500);
+      await AsyncStorage.setItem('synclast_' + s0.profile.id, JSON.stringify(merged));
+      await AsyncStorage.setItem('syncorph_' + s0.profile.id, JSON.stringify(orph));
+      if (JSON.stringify(merged) !== JSON.stringify(remote)) { doc.profiles = { ...(doc.profiles || {}), [pk2]: merged }; await fbPut(code, doc); }
+      await AsyncStorage.setItem('syncat', String(Date.now()));
+      if (!quiet) Alert.alert('☁️ تمت المزامنة');
+    } catch (e) { if (!quiet) Alert.alert('تعذّرت المزامنة', String((e && e.message) || e)); }
+    busy.current = false;
+  }, []);
+  global.__syncNow = run;
+  // أول ما تتحمّل البيانات، ولما يرجع التطبيق للواجهة، وبعد أي تعديل بـ ٤ ثواني
+  useEffect(() => { if (st.d) run(); }, [!!st.d]);
+  useEffect(() => { const sub = AppState.addEventListener('change', (x) => { if (x === 'active') run(); }); return () => sub.remove(); }, []);
+  useEffect(() => { if (!st.d || applying.current) return; clearTimeout(timer.current); timer.current = setTimeout(() => run(), 4000); }, [st.fav, st.prog, st.myTop, st.myRates, st.epMine]);
+}
+
 function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch }) {
   const pk = profile.id;
   const [themeMode, setThemeMode] = usePersist('theme_' + pk, 'auto');
@@ -1097,6 +1220,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const [prog, setProg] = usePersist('prog_' + pk, {});
   const [recent, setRecent] = usePersist('recent_' + pk, []);
   const [hidden, setHidden] = usePersist('hidden_' + pk, []);
+  useCloudSync({ d, acc, profile, fav, prog, myTop, myRates, epMine, setFav, setProg, setMyTopRaw, setMyRates, setEpMine });
   const [player, setPlayer] = useState(null);
   const [detail, setDetail] = useState(null);
   const [actor, setActor] = useState(null);
@@ -1206,13 +1330,13 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
   const toggleFavRaw = (type, id, item) => setFav((p) => {
     const t = { ...(p[type] || {}) };
     if (t[id]) delete t[id];
-    else t[id] = type === 'live' ? item : { item, addedAt: Date.now(), status: 'later' };
+    else t[id] = type === 'live' ? item : { item, addedAt: Date.now(), at: Date.now(), status: 'later' };
     return { ...p, [type]: t };
   });
   const setStatus = (type, id, item, status) => { tick('ok'); sfx('pop'); return setStatusRaw(type, id, item, status); };
   const setStatusRaw = (type, id, item, status) => setFav((p) => {
     const t = { ...(p[type] || {}) };
-    t[id] = { ...(t[id] || { item, addedAt: Date.now() }), status };
+    t[id] = { ...(t[id] || { item, addedAt: Date.now() }), status, at: Date.now() };
     return { ...p, [type]: t };
   });
   const saveProg = useCallback((p, pos, dur) => {
@@ -1338,6 +1462,7 @@ function Main({ acc, profile, tmdbKey, setTmdbKey, omdbKey, setOmdbKey, onSwitch
             <SRow icon="musical-note" color="#d6336c" label="أصوات خفيفة" value={(global.__ui || {}).sfx !== false} onValue={(v) => global.__ui && global.__ui.setSfx(v)} />
             <SRow icon="hardware-chip-outline" color="#0b7285" label="فك الترميز بالهاردوير" sub="أوفر للبطارية. إذا فيديو ما اشتغل طفّيه" value={(global.__ui || {}).hwdec !== false} onValue={(v) => global.__ui && global.__ui.setHwdec(v)} last />
           </SGroup>
+          <SGroup title="☁️ المزامنة مع الكمبيوتر"><SyncBox /></SGroup>
           <SGroup title="🌐 اللغة / Language">
             <View style={{ flexDirection: 'row', gap: 8, padding: 12 }}>
               {[['ar', R('العربية')], ['en', 'English']].map(([k, l]) => (
@@ -2320,6 +2445,36 @@ function ArchiveModal({ acc, ch, onPlay, onClose }) {
 }
 
 const PX = 4; // بكسل لكل دقيقة
+function SyncBox() {
+  const [code, setCode] = useState(null); const [inp, setInp] = useState(''); const [at, setAt] = useState(0);
+  const load = () => { AsyncStorage.getItem('synccode').then((c) => setCode(c)); AsyncStorage.getItem('syncat').then((a) => setAt(+a || 0)); };
+  useEffect(load, []);
+  const go = async (c) => { await AsyncStorage.setItem('synccode', c); setCode(c); global.__syncNow && (await global.__syncNow(false)); load(); };
+  if (code) return (
+    <View style={{ padding: 14 }}>
+      <Text style={{ color: C.dim, marginBottom: 6 }}>كود المزامنة (حطّه بالكمبيوتر):</Text>
+      <TextInput value={code} editable={false} selectTextOnFocus style={[st.input, { marginBottom: 8, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 13 }]} />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TouchableOpacity style={[st.btnRed, { flex: 1, alignItems: 'center' }]} onPress={() => Share.share({ message: code })}><Text style={st.btnTxt}>مشاركة الكود</Text></TouchableOpacity>
+        <TouchableOpacity style={[st.btnRed, { flex: 1, alignItems: 'center' }]} onPress={() => global.__syncNow && global.__syncNow(false).then(load)}><Text style={st.btnTxt}>مزامنة الآن</Text></TouchableOpacity>
+      </View>
+      <Text style={{ color: C.dim, fontSize: 12, marginTop: 8 }}>آخر مزامنة: {at ? R(new Date(at).toLocaleString('en-GB')) : '—'}</Text>
+      <TouchableOpacity style={{ marginTop: 10 }} onPress={() => Alert.alert('إيقاف المزامنة؟', 'بياناتك بتضل على هالجهاز.', [{ text: 'إلغاء', style: 'cancel' }, { text: 'إيقاف', style: 'destructive', onPress: () => AsyncStorage.removeItem('synccode').then(load) }])}><Text style={{ color: C.red, fontWeight: '700' }}>إيقاف المزامنة</Text></TouchableOpacity>
+    </View>
+  );
+  return (
+    <View style={{ padding: 14 }}>
+      <Text style={{ color: C.dim, marginBottom: 10, lineHeight: 20 }}>بتزامن قائمتي، والتوب، والتقييمات، ووين وقفت، والمفضلة مع نسخة الكمبيوتر. البروفايلات بتنربط بالاسم.</Text>
+      <TouchableOpacity style={[st.btnRed, { alignItems: 'center' }]} onPress={() => go(newSyncCode())}><Text style={st.btnTxt}>إنشاء كود جديد</Text></TouchableOpacity>
+      <Text style={{ color: C.dim, marginVertical: 8 }}>أو عندك كود من الكمبيوتر؟</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput style={[st.input, { flex: 1, marginBottom: 0 }]} placeholder="الصق الكود هون" placeholderTextColor={C.dim} value={inp} onChangeText={setInp} autoCapitalize="characters" autoCorrect={false} />
+        <TouchableOpacity style={st.btnRed} onPress={() => { const c = inp.trim().toUpperCase().replace(/\s+/g, ''); if (c.length < 24) return Alert.alert('الكود قصير، تأكد منه'); AsyncStorage.getAllKeys().then((ks) => AsyncStorage.multiRemove(ks.filter((k) => k.startsWith('synclast_') || k.startsWith('syncorph_')))).then(() => go(c)); }}><Text style={st.btnTxt}>ربط</Text></TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
 function SGroup({ title, children }) {
   return (<View style={{ marginTop: 22 }}>
     <Text style={{ color: C.dim, fontSize: 13, fontWeight: '800', letterSpacing: 1, marginLeft: 12, marginBottom: 8 }}>{title}</Text>
@@ -3942,7 +4097,7 @@ function Detail({ x, d, acc, onClose, openPlayer, openDetail, openActor, undo, p
     return {
       epAll, pickEp, epId: ep.id, nextEp: (() => { const k = allEps.findIndex((q) => q.id === ep.id); return k >= 0 && allEps[k + 1] ? { n: allEps[k + 1].episode_num, sk: allEps[k + 1].sk, title: allEps[k + 1].title, img: (allEps[k + 1].info && allEps[k + 1].info.movie_image) || poster } : null; })(),
       url: (() => { const lo = dl && dl.get('e' + ep.id); return lo && lo.status === 'done' ? lo.file : epUrl(acc, ep.id, ep.container_extension); })(), title, key, tech: t, kind: 'series', region: item.region, subKey: 's' + id, next,
-      meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean, q: item.key || item.clean } },
+      meta: { title, image: (ep.info && ep.info.movie_image) || bd || poster, tech: t, kind: 'series', region: item.region, base: { type: 'series', title: item.clean, q: item.key || item.clean }, sid: String(id), season: sKey, ep: ep.episode_num },
       resume: (prog[key] || {}).pos || 0,
     };
   };
