@@ -67,7 +67,7 @@ object Net {
         c.instanceFollowRedirects = true
         return c
     }
-    fun text(url: String): String = open(url).let { c -> try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() } }
+    fun text(url: String, timeout: Int = 25000): String = open(url, timeout).let { c -> try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() } }
     fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }
 
