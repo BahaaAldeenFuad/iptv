@@ -447,7 +447,7 @@ function renderMyList() {
   if (tab === 'list') {
     const items = Object.values(myList()).filter((v) => v.kind === t).sort((a, b) => b.at - a.at).map((v) => findItem(v.kind, v.id)).filter((x) => x && has(x.raw));
     const n = (k) => Object.values(myList()).filter((v) => v.kind === k).length;
-    body = `<div class="pagehead" style="padding-top:0"><div class="chips"><button class="chip ${t === 'movie' ? 'on' : ''}" data-k="movie">🎬 أفلام ${n('movie')}</button><button class="chip ${t === 'series' ? 'on' : ''}" data-k="series">📺 مسلسلات ${n('series')}</button></div></div>
+    body = `<div class="pagehead" style="padding-top:0"><div class="chips"><button class="chip ${t === 'movie' ? 'on' : ''}" data-mk="movie">🎬 أفلام ${n('movie')}</button><button class="chip ${t === 'series' ? 'on' : ''}" data-mk="series">📺 مسلسلات ${n('series')}</button></div></div>
       ${items.length ? `<div class="grid">${items.map((x) => cardHtml(x)).join('')}</div>` : `<div class="empty">${q ? 'ما في نتائج' : 'قائمتك فاضية. اضغط ＋ على أي فيلم أو مسلسل لتضيفه.'}</div>`}`;
   } else if (tab === 'top') {
     const key = F.topKey || 'movie_all'; const ids = tops()[key] || [];
@@ -469,7 +469,7 @@ function renderMyList() {
   bindNav(); bindCards();
   bindSearch('mlq', (v) => { S.filter.mlQ = v; renderMyList(); const el = $('#mlq'); el.focus(); el.setSelectionRange(v.length, v.length); });
   app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.filter.mlTab = b.dataset.tab; renderMyList(); });
-  app.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { S.filter.mlKind = b.dataset.k; renderMyList(); });
+  app.querySelectorAll('[data-mk]').forEach((b) => b.onclick = () => { S.filter.mlKind = b.dataset.mk; renderMyList(); });
   const ts = $('#topsel'); if (ts) ts.onchange = (e) => { S.filter.topKey = e.target.value; renderMyList(); };
   // التوب: سحب وترتيب
   const tl = $('#toplist');
