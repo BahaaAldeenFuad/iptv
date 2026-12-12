@@ -64,7 +64,7 @@ function stopPlay() { D && D.stop(); playing = null; }
 
 function playMovie(x, fromStart) {
   const key = 'movie' + x.id; const p = progs()[key];
-  play({ url: vodUrl(acc(), x.id, x.container_extension), title: x.title, subtitle: x.year || '', kind: 'movie', key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id } });
+  play({ url: localFile('m' + x.id) || vodUrl(acc(), x.id, x.container_extension), title: x.title, subtitle: x.year || '', kind: 'movie', key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id } });
 }
 function playEpisode(series, eps, idx, fromStart) {
   const ep = eps[idx]; if (!ep) return;
@@ -74,7 +74,7 @@ function playEpisode(series, eps, idx, fromStart) {
   const list = eps.map((e) => ({ season: String(e.season), label: label(e), title: e.title || '', thumb: (e.info && e.info.movie_image) || series.img, prog: pr['ep' + e.id] ? (pr['ep' + e.id].done ? 1 : pr['ep' + e.id].pos / pr['ep' + e.id].dur) : 0 }));
   const nx = eps[idx + 1];
   play({
-    url: epUrl(acc(), ep.id, ep.container_extension), title: series.title, subtitle: `${label(ep)}${ep.title ? ' — ' + ep.title : ''}`, kind: 'ep', key,
+    url: localFile('e' + ep.id) || epUrl(acc(), ep.id, ep.container_extension), title: series.title, subtitle: `${label(ep)}${ep.title ? ' — ' + ep.title : ''}`, kind: 'ep', key,
     start: !fromStart && p && !p.done ? p.pos : 0,
     meta: { kind: 'ep', series: series.id, season: ep.season, ep: ep.episode_num, idx },
     episodes: list, idx, next: nx ? { label: `${label(nx)}${nx.title ? ' — ' + nx.title : ''}` } : null,
@@ -87,6 +87,78 @@ function playEpisode(series, eps, idx, fromStart) {
 function playLive(ch) {
   play({ url: liveUrl(acc(), ch.id), title: ch.title, subtitle: parseName(ch.cat).clean, kind: 'live' });
   const r = P('recentLive', []).filter((i) => i !== ch.id); r.unshift(ch.id); setP('recentLive', r.slice(0, 20));
+}
+
+
+// ═════════ التحميلات ═════════
+const DLK = () => 'dls_' + (S.accId || '');
+const dlList = () => store.get(DLK(), []);
+const dlSave = (l) => store.set(DLK(), l);
+const dlGet = (id) => dlList().find((z) => z.id === id);
+function dlStart(o) {
+  if (!D || !D.dlStart) return toast('التحميل بيشتغل بتطبيق الويندوز بس');
+  const l = dlList().filter((z) => z.id !== o.id); l.unshift({ ...o, status: 'downloading', got: 0, size: 0, at: Date.now() }); dlSave(l);
+  D.dlStart({ id: o.id, url: o.url, name: o.fname, ua: UA }); toast('⬇️ بلّش التحميل');
+}
+function dlPause(id) { D && D.dlPause(id); }
+function dlResume(x) { dlStart({ ...x }); }
+function dlRemove(x) { D && D.dlRemove({ id: x.id, file: x.file }); dlSave(dlList().filter((z) => z.id !== x.id)); toast('انحذف التحميل'); refreshPage(); }
+const fmtSize = (b) => (!b ? '0 MB' : b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(0) + ' MB');
+if (D && D.onDl) D.onDl((m) => {
+  const l = dlList(); const x = l.find((z) => z.id === m.id); if (!x) return;
+  Object.assign(x, { status: m.status, got: m.got || x.got, size: m.size || x.size, file: m.file || x.file, error: m.error || null }); dlSave(l);
+  if (m.status === 'done') toast('✅ خلص تحميل ' + x.title);
+  const el = document.getElementById('dl_' + CSS.escape(m.id)); if (el) el.innerHTML = dlStatus(x);
+  const b = document.querySelector(`[data-dlb="${CSS.escape(m.id)}"]`); if (b) b.textContent = dlIcon(x);
+});
+// بعد إعادة تشغيل التطبيق: اللي كان عم يتحمّل بيصير موقوف
+(() => { const l = dlList(); let ch = false; l.forEach((x) => { if (x.status === 'downloading') { x.status = 'paused'; ch = true; } }); if (ch) dlSave(l); })();
+function dlStatus(x) {
+  if (x.status === 'done') return `✅ محمّل · ${fmtSize(x.size)}`;
+  if (x.status === 'error') return `⚠️ فشل التحميل${x.error ? ' · ' + esc(x.error) : ''}`;
+  const pct = x.size ? Math.round(x.got / x.size * 100) : 0;
+  return `${x.status === 'paused' ? '⏸ موقوف' : '⬇️ عم يتحمّل'} ${pct}% · ${fmtSize(x.got)}${x.size ? ' / ' + fmtSize(x.size) : ''}<div class="dlbar"><i style="width:${pct}%"></i></div>`;
+}
+const dlIcon = (x) => (!x ? '⬇' : x.status === 'done' ? '✅' : x.status === 'downloading' ? '⏸' : x.status === 'error' ? '↻' : '⬇');
+function dlToggle(o) {
+  const x = dlGet(o.id);
+  if (!x) return dlStart(o);
+  if (x.status === 'downloading') return dlPause(o.id);
+  if (x.status === 'done') return toast('محمّل ✓ (من قائمتي ← تحميلات)');
+  dlResume(x);
+}
+const localFile = (id) => { const x = dlGet(id); return x && x.status === 'done' && x.file ? x.file : null; };
+
+// ═════════ التوب ═════════
+const TOP_LISTS = [['movie_all', '🌟 توب كل الأفلام'], ['series_all', '🌟 توب كل المسلسلات'], ['movie_ar', '🎬 أفلام عربي'], ['movie_foreign', '🎬 أفلام أجنبي'], ['movie_indian', '🎬 أفلام هندي'], ['movie_anime', '🎬 أفلام انمي'], ['series_ar', '📺 مسلسلات عربي'], ['series_foreign', '📺 مسلسلات أجنبي'], ['series_indian', '📺 مسلسلات هندي'], ['series_anime', '📺 مسلسلات انمي']];
+const tops = () => P('tops', {});
+const inTop = (x) => (tops()[x.kind + '_all'] || []).includes(x.id);
+function toggleTop(x) {
+  const t = tops(); const k1 = x.kind + '_' + x.region, k2 = x.kind + '_all';
+  if (inTop(x)) { [k1, k2].forEach((k) => { t[k] = (t[k] || []).filter((i) => i !== x.id); }); toast('انشال من التوب'); }
+  else { [k1, k2].forEach((k) => { t[k] = [...(t[k] || []).filter((i) => i !== x.id), x.id]; }); toast(`🏆 انضاف للتوب (#${t[k2].length})`); }
+  setP('tops', t);
+}
+
+// ═════════ تقييماتي ═════════
+const myRates = () => P('myrate', {});
+const epRates = () => P('eprate', {});
+const EP_SCALE = [[9.5, '#1da1f2', '#fff', 'تحفة'], [9, '#1b6b3a', '#fff', 'رهيب'], [8, '#2ebd59', '#000', 'ممتاز'], [7, '#f5c518', '#000', 'جيد'], [6, '#f39c12', '#000', 'متوسط'], [5, '#e74c3c', '#fff', 'سيء'], [0, '#5b2c6f', '#fff', 'زبالة']];
+const epColor = (v) => { const r = EP_SCALE.find(([m]) => v >= m) || EP_SCALE[EP_SCALE.length - 1]; return r; };
+function ratePicker(title, cur, onPick) {
+  const box = document.createElement('div'); box.className = 'rp';
+  const vals = []; for (let v = 10; v >= 1; v -= 0.5) vals.push(v);
+  box.innerHTML = `<div class="rpb"><div style="color:#aaa;margin-bottom:10px">${esc(title)}</div><div class="rpg">${vals.map((v) => { const c = epColor(v); return `<button data-v="${v}" style="background:${c[1]};color:${c[2]}" class="${cur === v ? 'on' : ''}">${v.toFixed(1)}</button>`; }).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:14px">${cur != null ? '<button class="btn more" data-v="del" style="flex:1;justify-content:center">حذف التقييم</button>' : ''}<button class="btn more" data-v="x" style="flex:1;justify-content:center">إلغاء</button></div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (e.target === box || v === 'x') return box.remove(); if (!v) return; box.remove(); onPick(v === 'del' ? null : +v); };
+}
+function setEpRate(series, ep, v, counts) {
+  const r = epRates(); const o = r[series.id] || { eps: {} };
+  const k = ep.season + '_' + ep.episode_num;
+  if (v == null) delete o.eps[k]; else o.eps[k] = v;
+  if (!Object.keys(o.eps).length) delete r[series.id]; else r[series.id] = { ...o, name: series.title, img: series.img, counts: { ...(o.counts || {}), ...counts }, at: Date.now() };
+  setP('eprate', r);
 }
 
 // ═════════ الدخول ═════════
@@ -291,6 +363,8 @@ function renderCatalog(kind) {
   const cat = f[kind];
   let list = cat === 'all' ? all : all.filter((x) => x.category_id === cat);
   if (f.region !== 'all') list = list.filter((x) => x.region === f.region);
+  const cq = (f.cq || {})[kind] || '';
+  if (cq) { const h = matchQ(cq); list = list.filter((x) => h(x.raw)); }
   const sorts = { added: (a, b) => b.added - a.added, rating: (a, b) => b.rating - a.rating, year: (a, b) => (+b.year || 0) - (+a.year || 0), name: (a, b) => a.title.localeCompare(b.title) };
   list = [...list].sort(sorts[f.sort]);
   const regions = [['all', 'الكل'], ['ar', '🌙 عربي'], ['foreign', '🌍 أجنبي'], ['indian', '🇮🇳 هندي'], ['anime', '🍥 انمي']];
@@ -300,12 +374,13 @@ function renderCatalog(kind) {
       <div class="chips">${regions.map(([k, l]) => `<button class="chip ${f.region === k ? 'on' : ''}" onclick="S.filter.region='${k}';refreshPage()">${l}</button>`).join('')}</div>
       <div class="sp" style="flex:1"></div>
       <select class="dd" id="sortsel">${[['added', 'آخر إضافة'], ['rating', 'التقييم'], ['year', 'السنة'], ['name', 'الاسم']].map(([k, l]) => `<option value="${k}" ${f.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <span style="color:#777">${list.length}</span>
+      <span style="color:#777">${list.length}</span>${searchBox('cq', cq, kind === 'movie' ? 'ابحث بالأفلام…' : 'ابحث بالمسلسلات…')}
     </div>
     <div class="grid" id="grid"></div></div>`;
   bindNav();
   $('#catsel').onchange = (e) => { S.filter[kind] = e.target.value; refreshPage(); };
   $('#sortsel').onchange = (e) => { S.filter.sort = e.target.value; refreshPage(); };
+  bindSearch('cq', (v) => { S.filter.cq = { ...(S.filter.cq || {}), [kind]: v }; renderCatalog(kind); const el = $('#cq'); el.focus(); el.setSelectionRange(v.length, v.length); });
   // نعرض على دفعات عشان القوائم الطويلة
   const grid = $('#grid'); let n = 0;
   const more = () => { grid.insertAdjacentHTML('beforeend', list.slice(n, n + 120).map((x) => cardHtml(x)).join('')); n += 120; bindCards(grid); };
@@ -325,17 +400,78 @@ function renderNew() {
   bindNav(); bindCards();
 }
 
-// ═════════ قائمتي ═════════
+// ═════════ قائمتي (قائمتي / توبي / تقييماتي / تحميلات) ═════════
+const searchBox = (id, val, ph) => `<div class="psearch"><span>🔍</span><input id="${id}" value="${esc(val || '')}" placeholder="${ph}"><button class="${val ? '' : 'hidden'}" data-clr="${id}">✕</button></div>`;
+function bindSearch(id, onChange) {
+  const el = document.getElementById(id); if (!el) return;
+  const clr = document.querySelector(`[data-clr="${id}"]`);
+  el.oninput = () => { clr.classList.toggle('hidden', !el.value); clearTimeout(el._t); el._t = setTimeout(() => onChange(el.value), 180); };
+  clr.onclick = () => { el.value = ''; clr.classList.add('hidden'); onChange(''); el.focus(); };
+}
+const matchQ = (q) => { const w = norm(q || '').split(' ').filter(Boolean); return (txt) => { const k = norm(txt || ''); return w.every((x) => k.includes(x)); }; };
 function renderMyList() {
-  const t = S.filter.mlKind || 'movie';
-  const items = Object.values(myList()).filter((v) => v.kind === t).sort((a, b) => b.at - a.at).map((v) => findItem(v.kind, v.id)).filter(Boolean);
-  const n = (k) => Object.values(myList()).filter((v) => v.kind === k).length;
-  app.innerHTML = `${navHtml()}<div class="page">
-    <div class="pagehead"><h1>قائمتي</h1><div class="chips">
-      <button class="chip ${t === 'movie' ? 'on' : ''}" onclick="S.filter.mlKind='movie';refreshPage()">🎬 أفلام ${n('movie')}</button>
-      <button class="chip ${t === 'series' ? 'on' : ''}" onclick="S.filter.mlKind='series';refreshPage()">📺 مسلسلات ${n('series')}</button></div></div>
-    ${items.length ? `<div class="grid">${items.map((x) => cardHtml(x)).join('')}</div>` : '<div class="empty">قائمتك فاضية. اضغط ＋ على أي فيلم أو مسلسل لتضيفه.</div>'}</div>`;
+  const F = S.filter; const tab = F.mlTab || 'list'; const t = F.mlKind || 'movie'; const q = F.mlQ || '';
+  const has = matchQ(q);
+  const tabs = [['list', '🔖 قائمتي'], ['top', '🏆 توبي'], ['rates', '⭐ تقييماتي'], ['dl', '⬇️ تحميلات']];
+  let body = '';
+  if (tab === 'list') {
+    const items = Object.values(myList()).filter((v) => v.kind === t).sort((a, b) => b.at - a.at).map((v) => findItem(v.kind, v.id)).filter((x) => x && has(x.raw));
+    const n = (k) => Object.values(myList()).filter((v) => v.kind === k).length;
+    body = `<div class="pagehead" style="padding-top:0"><div class="chips"><button class="chip ${t === 'movie' ? 'on' : ''}" data-k="movie">🎬 أفلام ${n('movie')}</button><button class="chip ${t === 'series' ? 'on' : ''}" data-k="series">📺 مسلسلات ${n('series')}</button></div></div>
+      ${items.length ? `<div class="grid">${items.map((x) => cardHtml(x)).join('')}</div>` : `<div class="empty">${q ? 'ما في نتائج' : 'قائمتك فاضية. اضغط ＋ على أي فيلم أو مسلسل لتضيفه.'}</div>`}`;
+  } else if (tab === 'top') {
+    const key = F.topKey || 'movie_all'; const ids = tops()[key] || [];
+    const kind = key.split('_')[0];
+    const items = ids.map((id) => findItem(kind, id)).filter(Boolean);
+    body = `<div class="pagehead" style="padding-top:0"><select class="dd" id="topsel">${TOP_LISTS.map(([k, l]) => `<option value="${k}" ${k === key ? 'selected' : ''}>${l} (${(tops()[k] || []).length})</option>`).join('')}</select><span style="color:#888">اسحب لترتيب القائمة</span></div>
+      ${items.length ? `<div class="toplist" id="toplist">${items.map((x, i) => has(x.raw) ? `<div class="trow" draggable="true" data-i="${i}" data-id="${x.id}"><span class="tn">${i + 1}</span><img src="${esc(x.img)}" onerror="this.style.visibility='hidden'"><div class="tt2"><b class="ltr">${esc(x.title)}</b><small>${x.year} ${x.rating ? '· ★ ' + x.rating.toFixed(1) : ''}</small></div><button class="tb2" data-open="${x.id}">ⓘ</button><button class="tb2" data-del="${x.id}">✕</button></div>` : '').join('')}</div>` : '<div class="empty">التوب فاضي. اضغط 🏆 على أي فيلم أو مسلسل لتضيفه.</div>'}`;
+  } else if (tab === 'rates') {
+    const r = epRates(); const list = Object.entries(r).filter(([, v]) => has(v.name)).sort((a, b) => b[1].at - a[1].at);
+    body = `<div class="pagehead" style="padding-top:0;gap:12px;flex-wrap:wrap">${EP_SCALE.map(([, c, , l]) => `<span style="display:flex;align-items:center;gap:5px;color:#ccc;font-size:13px"><i style="width:10px;height:10px;border-radius:50%;background:${c};display:inline-block"></i>${l}</span>`).join('')}</div>
+      ${list.length ? `<div class="ratecards">${list.map(([id, v]) => rateCard(id, v)).join('')}</div>` : `<div class="empty">${q ? 'ما في نتائج' : 'لسا ما قيّمت ولا حلقة. افتح مسلسل واضغط ☆ جنب الحلقة.'}</div>`}`;
+  } else {
+    const l = dlList().filter((x) => has(x.title + ' ' + (x.sub || '')));
+    body = `<div class="pagehead" style="padding-top:0"><button class="btn more" style="font-size:14px;padding:8px 16px" onclick="D&&D.dlFolder()">📂 افتح مجلد التحميلات</button></div>
+      ${l.length ? `<div class="dlist">${l.map((x) => `<div class="drow"><img src="${esc(x.img || '')}" onerror="this.style.visibility='hidden'"><div class="dx"><b class="ltr">${esc(x.title)}</b> <span style="color:#aaa">${esc(x.sub || '')}</span><div class="ds" id="dl_${esc(x.id)}">${dlStatus(x)}</div></div>
+        ${x.status === 'done' ? `<button class="tb2" data-play="${esc(x.id)}">▶</button>` : `<button class="tb2" data-tog="${esc(x.id)}">${x.status === 'downloading' ? '⏸' : '↻'}</button>`}<button class="tb2" data-rm="${esc(x.id)}">🗑</button></div>`).join('')}</div>` : '<div class="empty">ما في تحميلات. اضغط ⬇ على أي فيلم أو حلقة.</div>'}`;
+  }
+  app.innerHTML = `${navHtml()}<div class="page"><div class="pagehead"><h1>قائمتي</h1><div class="chips">${tabs.map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div><div style="flex:1"></div>${searchBox('mlq', q, 'ابحث هون…')}</div>${body}</div>`;
   bindNav(); bindCards();
+  bindSearch('mlq', (v) => { S.filter.mlQ = v; renderMyList(); const el = $('#mlq'); el.focus(); el.setSelectionRange(v.length, v.length); });
+  app.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => { S.filter.mlTab = b.dataset.tab; renderMyList(); });
+  app.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { S.filter.mlKind = b.dataset.k; renderMyList(); });
+  const ts = $('#topsel'); if (ts) ts.onchange = (e) => { S.filter.topKey = e.target.value; renderMyList(); };
+  // التوب: سحب وترتيب
+  const tl = $('#toplist');
+  if (tl) {
+    const key = S.filter.topKey || 'movie_all'; let from = null;
+    tl.querySelectorAll('.trow').forEach((r) => {
+      r.ondragstart = () => { from = +r.dataset.i; r.classList.add('drag'); };
+      r.ondragend = () => r.classList.remove('drag');
+      r.ondragover = (e) => { e.preventDefault(); r.classList.add('over'); };
+      r.ondragleave = () => r.classList.remove('over');
+      r.ondrop = (e) => { e.preventDefault(); const to = +r.dataset.i; if (from == null || from === to) return; const t2 = tops(); const a = [...(t2[key] || [])]; const [m] = a.splice(from, 1); a.splice(to, 0, m); t2[key] = a; setP('tops', t2); renderMyList(); };
+    });
+    tl.querySelectorAll('[data-del]').forEach((b) => b.onclick = () => { const t2 = tops(); t2[key] = (t2[key] || []).filter((i) => i !== b.dataset.del); setP('tops', t2); renderMyList(); });
+    tl.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => openDetail(findItem(key.split('_')[0], b.dataset.open)));
+  }
+  app.querySelectorAll('[data-rs]').forEach((b) => b.onclick = () => { const x = findItem('series', b.dataset.rs); x ? openDetail(x) : toast('المسلسل مش موجود على السيرفر'); });
+  app.querySelectorAll('[data-play]').forEach((b) => b.onclick = () => { const x = dlGet(b.dataset.play); play({ url: x.file, title: x.title, subtitle: x.sub || '', kind: x.kind === 'ep' ? 'file' : 'movie', key: x.kind === 'movie' ? 'movie' + x.ref : null, meta: { kind: 'movie', id: x.ref } }); });
+  app.querySelectorAll('[data-tog]').forEach((b) => b.onclick = () => { const x = dlGet(b.dataset.tog); if (x.status === 'downloading') dlPause(x.id); else dlResume(x); setTimeout(renderMyList, 300); });
+  app.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { const x = dlGet(b.dataset.rm); if (confirm('تحذف "' + x.title + ' ' + (x.sub || '') + '"؟')) dlRemove(x); });
+}
+function rateCard(id, v) {
+  const keys = Object.keys(v.eps);
+  const seasons = [...new Set([...Object.keys(v.counts || {}), ...keys.map((k) => k.split('_')[0])])].sort((a, b) => a - b);
+  const maxEp = Math.max(1, ...seasons.map((s) => Math.max((v.counts || {})[s] || 0, ...keys.filter((k) => k.split('_')[0] === s).map((k) => +k.split('_')[1]))));
+  const avg = (s) => { const a = keys.filter((k) => !s || k.split('_')[0] === s).map((k) => v.eps[k]); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
+  const all = avg(); const ac = epColor(all);
+  const cell = (val) => { if (val === undefined) return '<td></td>'; const c = val != null ? epColor(val) : [0, '#c4c4c4', '#333']; return `<td><span style="background:${c[1]};color:${c[2]}">${val != null ? val.toFixed(1) : '?'}</span></td>`; };
+  return `<div class="rcard"><div class="rhead"><img src="${esc(v.img || '')}" onerror="this.style.visibility='hidden'"><div style="flex:1"><b class="ltr">${esc(v.name)}</b><small>${keys.length} حلقة مقيّمة</small></div>
+    <span class="ravg" style="background:${ac[1]};color:${ac[2]}">${all.toFixed(1)}</span><button class="tb2" data-rs="${id}">ⓘ</button></div>
+    <div style="overflow-x:auto"><table class="heat"><tr><th></th>${seasons.map((s) => `<th>S${s}</th>`).join('')}</tr>
+    ${Array.from({ length: maxEp }, (_, i) => i + 1).map((e) => `<tr><th>E${e}</th>${seasons.map((s) => { const val = v.eps[s + '_' + e]; const exists = e <= Math.max((v.counts || {})[s] || 0, val != null ? e : 0); return cell(exists ? (val != null ? val : null) : undefined); }).join('')}</tr>`).join('')}
+    <tr class="avgr"><th>AVG.</th>${seasons.map((s) => { const a = avg(s); return `<td>${a != null ? `<b>${a.toFixed(1)}</b><i style="background:${epColor(a)[1]}"></i>` : '-'}</td>`; }).join('')}</tr></table></div></div>`;
 }
 
 // ═════════ المباشر ═════════
@@ -346,14 +482,19 @@ function renderLive() {
   const cats = [['__fav', '⭐ المفضلة', favs.length], ['__recent', '🕘 آخر ما شاهدت', recent.length], ...d.liveCats.map((c) => [c.category_id, parseName(c.category_name).clean, 0])];
   if (!S.filter.liveCat) S.filter.liveCat = favs.length ? '__fav' : (d.liveCats[0] || {}).category_id;
   const cid = S.filter.liveCat;
-  const list = cid === '__fav' ? favs.map((id) => findItem('live', id)).filter(Boolean) : cid === '__recent' ? recent.map((id) => findItem('live', id)).filter(Boolean) : d.live.filter((x) => x.category_id === cid);
+  const lq = S.filter.lq || '';
+  const list0 = cid === '__fav' ? favs.map((id) => findItem('live', id)).filter(Boolean) : cid === '__recent' ? recent.map((id) => findItem('live', id)).filter(Boolean) 
+    : d.live.filter((x) => x.category_id === cid);
+  const list = lq ? d.live.filter((x) => matchQ(lq)(x.raw)).slice(0, 300) : list0;
   app.innerHTML = `${navHtml()}<div class="live">
     <div class="cats">${cats.map(([k, l, c]) => `<div class="${k === cid ? 'on' : ''}" data-c="${esc(k)}"><span>${esc(l)}</span>${c ? `<small>${c}</small>` : ''}</div>`).join('')}</div>
+    <div style="flex:1;display:flex;flex-direction:column;overflow:hidden"><div style="padding:16px 2% 0">${searchBox('lq', lq, 'ابحث عن قناة بكل الأقسام…')}</div>
     <div class="chs">${list.map((ch) => `<div class="ch" data-id="${ch.id}"><div class="fav" data-f="${ch.id}">${favs.includes(ch.id) ? '★' : '☆'}</div>
       <div class="lg">${ch.img ? `<img loading="lazy" src="${esc(ch.img)}" onerror="this.replaceWith(Object.assign(document.createElement('b'),{textContent:'📺'}))">` : '📺'}</div>
-      <div class="t">${esc(ch.title)}</div><div class="epg" id="epg${ch.id}"></div></div>`).join('') || '<div class="empty">ما في قنوات هون</div>'}</div></div>`;
+      <div class="t">${esc(ch.title)}</div><div class="epg" id="epg${ch.id}"></div></div>`).join('') || '<div class="empty">ما في قنوات هون</div>'}</div></div></div>`;
   bindNav();
-  app.querySelectorAll('.cats div').forEach((el) => el.onclick = () => { S.filter.liveCat = el.dataset.c; renderLive(); });
+  app.querySelectorAll('.cats div').forEach((el) => el.onclick = () => { S.filter.liveCat = el.dataset.c; S.filter.lq = ''; renderLive(); });
+  bindSearch('lq', (v) => { S.filter.lq = v; renderLive(); const el = $('#lq'); el.focus(); el.setSelectionRange(v.length, v.length); });
   app.querySelectorAll('.ch').forEach((el) => el.onclick = (e) => {
     if (e.target.dataset.f) { const f = P('liveFav', []); const id = e.target.dataset.f; setP('liveFav', f.includes(id) ? f.filter((z) => z !== id) : [...f, id]); e.target.textContent = f.includes(id) ? '☆' : '★'; return; }
     playLive(findItem('live', el.dataset.id));
@@ -449,7 +590,10 @@ async function openDetail(x) {
         <h1>${esc(x.title)}</h1><div class="raw">${esc(x.raw)}</div>
         <div class="btns"><button class="btn play" id="dp">${playLabel}</button>
           ${!isS && p && p.pos > 30 ? '<button class="circle" id="dr" title="من البداية">↺</button>' : ''}
-          <button class="circle ${inList(x) ? 'on' : ''}" id="dl" title="قائمتي">${inList(x) ? '✓' : '＋'}</button></div></div></div>
+          <button class="circle ${inList(x) ? 'on' : ''}" id="dl" title="قائمتي">${inList(x) ? '✓' : '＋'}</button>
+          <button class="circle ${inTop(x) ? 'on' : ''}" id="dtop" title="التوب">🏆</button>
+          <button class="circle ${myRates()[x.kind + x.id] != null ? 'on' : ''}" id="drate" title="تقييمي" style="width:auto;padding:0 12px;border-radius:21px">${myRates()[x.kind + x.id] != null ? '⭐ ' + myRates()[x.kind + x.id].toFixed(1) : '⭐ قيّم'}</button>
+          ${!isS ? `<button class="circle" id="ddl" data-dlb="m${x.id}" title="تحميل">${dlIcon(dlGet('m' + x.id))}</button>` : ''}</div></div></div>
       <div class="body"><div>
         <div class="meta2"><span class="match">${rating ? '★ ' + (+rating).toFixed(1) : ''}</span><span id="imdb"></span><span>${x.year}</span>${runtime ? `<span>${fmtTime(runtime * 60)}</span>` : ''}<span class="badge">${x.region === 'ar' ? 'عربي' : x.ar ? 'مترجم' : 'أجنبي'}</span>${isS ? `<span>${seasons.length} مواسم</span>` : ''}</div>
         <p>${esc(plot)}</p></div>
@@ -458,10 +602,20 @@ async function openDetail(x) {
       ${isS && seasons.length ? `<div class="eps"><div class="hd"><h3>الحلقات</h3><select class="dd" id="ssel">${seasons.map((s) => `<option value="${s}" ${s === curS ? 'selected' : ''}>الموسم ${s} (${eps[s].length})</option>`).join('')}</select></div>
         ${(eps[curS] || []).map((e) => { const ep = progs()['ep' + e.id]; const fi = flat.findIndex((z) => z.id === e.id); const im = (e.info && e.info.movie_image) || x.img;
           return `<div class="ep" data-i="${fi}"><div class="n">${e.episode_num}</div><div class="th" style="background-image:url('${esc(im)}')">${ep ? `<div class="prog"><i style="width:${ep.done ? 100 : Math.min(100, ep.pos / ep.dur * 100)}%"></i></div>` : ''}</div>
-          <div class="x"><div class="t"><span class="ltr">${esc(e.title || 'Episode ' + e.episode_num)}</span><span style="color:#aaa;font-weight:400">${e.info && e.info.duration ? esc(e.info.duration.slice(0, 5)) : ''}</span></div><p>${esc((e.info && e.info.plot) || '')}</p></div></div>`; }).join('')}</div>` : ''}
+          <div class="x"><div class="t"><span class="ltr">${esc(e.title || 'Episode ' + e.episode_num)}</span><span style="color:#aaa;font-weight:400">${e.info && e.info.duration ? esc(e.info.duration.slice(0, 5)) : ''}</span></div><p>${esc((e.info && e.info.plot) || '')}</p></div>
+          ${(() => { const rv = ((epRates()[x.id] || {}).eps || {})[curS + '_' + e.episode_num]; const c = rv != null ? epColor(rv) : null; return `<button class="erate" data-er="${fi}" style="${c ? `background:${c[1]};color:${c[2]}` : ''}">${rv != null ? rv.toFixed(1) : '☆'}</button>`; })()}
+          <button class="edl" data-ed="${fi}" data-dlb="e${e.id}" title="تحميل">${dlIcon(dlGet('e' + e.id))}</button></div>`; }).join('')}</div>` : ''}
       ${cast.length ? `<div class="sec">طاقم التمثيل</div><div class="cast">${cast.map((c) => `<div class="p" data-pid="${c.id}">${c.profile_path ? `<img src="${tmdbImg(c.profile_path, 'w185')}">` : '<div class="ph"></div>'}<div>${esc(c.name)}</div><small>${esc(c.character || '')}</small></div>`).join('')}</div>` : ''}
     </div>`;
     $('#dl').onclick = () => { toggleList(x); paint(info, t, eps); };
+    $('#dtop').onclick = () => { toggleTop(x); paint(info, t, eps); };
+    $('#drate').onclick = () => ratePicker('تقييمي لـ ' + x.title, myRates()[x.kind + x.id], (v) => { const r = myRates(); if (v == null) delete r[x.kind + x.id]; else r[x.kind + x.id] = v; setP('myrate', r); paint(info, t, eps); });
+    const ddl = $('#ddl'); if (ddl) ddl.onclick = () => dlToggle({ id: 'm' + x.id, kind: 'movie', title: x.title, sub: x.year, img: x.img, url: vodUrl(acc(), x.id, x.container_extension), fname: x.title + (x.year ? ' (' + x.year + ')' : ''), ref: x.id });
+    const counts = eps ? Object.fromEntries(seasons.map((z) => [z, eps[z].length])) : {};
+    modal.querySelectorAll('[data-er]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); const e = flat[+b.dataset.er]; const k = e.season + '_' + e.episode_num;
+      ratePicker(`${x.title} · S${e.season}E${e.episode_num}`, ((epRates()[x.id] || {}).eps || {})[k], (v) => { setEpRate(x, e, v, counts); paint(info, t, eps); }); });
+    modal.querySelectorAll('[data-ed]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); const e = flat[+b.dataset.ed];
+      dlToggle({ id: 'e' + e.id, kind: 'ep', title: x.title, sub: `S${e.season}E${e.episode_num}`, img: (e.info && e.info.movie_image) || x.img, url: epUrl(acc(), e.id, e.container_extension), fname: `${x.title} S${String(e.season).padStart(2, '0')}E${String(e.episode_num).padStart(2, '0')}`, ref: x.id }); });
     $('#dp').onclick = () => {
       if (!isS) return playMovie(x);
       if (!flat.length) return toast('الحلقات لسا عم تتحمّل');

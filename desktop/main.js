@@ -142,6 +142,45 @@ ipcMain.on('p-close', () => { toMain({ type: 'closed', t: st.t, d: st.d }); clos
 ipcMain.on('p-action', (e, a) => toMain({ type: 'action', ...a })); // الحلقة التالية / حلقة من القائمة
 ipcMain.on('p-fullscreen', () => {});
 
+
+// ═════════ التحميل للمشاهدة بدون نت (مجلد Videos\IPTV) ═════════
+const https = require('https');
+const DL_DIR = path.join(app.getPath('videos'), 'IPTV');
+const dls = {}; // id -> { req, file, got, size, status }
+const dlSend = (m) => { if (win && !win.isDestroyed()) win.webContents.send('dl', m); };
+function dlStart({ id, url, name, ua }) {
+  fs.mkdirSync(DL_DIR, { recursive: true });
+  const ext = (url.match(/\.(\w{2,4})(\?|$)/) || [])[1] || 'mp4';
+  const file = path.join(DL_DIR, name.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 120) + '.' + ext);
+  let got = 0; try { got = fs.statSync(file).size; } catch (e) {}
+  const d = dls[id] = { file, got, size: 0, status: 'downloading' };
+  const go = (u, hops) => {
+    const lib = u.startsWith('https') ? https : http;
+    const req = lib.get(u, { headers: { 'User-Agent': ua || 'VLC/3.0.20 LibVLC/3.0.20', ...(got ? { Range: 'bytes=' + got + '-' } : {}) } }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && hops < 6) { res.resume(); return go(new URL(res.headers.location, u).toString(), hops + 1); }
+      if (res.statusCode >= 400) { res.resume(); d.status = 'error'; return dlSend({ id, status: 'error', error: 'HTTP ' + res.statusCode, file }); }
+      if (res.statusCode === 200) got = 0; // السيرفر ما بيدعم الاستكمال: من الأول
+      const len = +(res.headers['content-length'] || 0); d.size = got + len;
+      const out = fs.createWriteStream(file, { flags: got ? 'a' : 'w' });
+      let last = 0;
+      res.on('data', (c) => { got += c.length; d.got = got; const now = Date.now(); if (now - last > 700) { last = now; dlSend({ id, status: 'downloading', got, size: d.size, file }); } });
+      res.pipe(out);
+      out.on('finish', () => { if (d.status !== 'downloading') return; if (got < 200000) { d.status = 'error'; return dlSend({ id, status: 'error', error: 'السيرفر رفض التحميل', file }); } d.status = 'done'; dlSend({ id, status: 'done', got, size: got, file }); });
+      res.on('error', () => { if (d.status === 'downloading') { d.status = 'error'; dlSend({ id, status: 'error', error: 'انقطع الاتصال', file }); } });
+    });
+    req.on('error', (e) => { if (d.status === 'downloading') { d.status = 'error'; dlSend({ id, status: 'error', error: e.code || 'خطأ بالاتصال', file }); } });
+    req.setTimeout(30000, () => req.destroy(new Error('ETIMEDOUT')));
+    d.req = req;
+  };
+  go(url, 0);
+  dlSend({ id, status: 'downloading', got, size: 0, file });
+}
+ipcMain.on('dl-start', (e, o) => dlStart(o));
+ipcMain.on('dl-pause', (e, id) => { const d = dls[id]; if (d) { d.status = 'paused'; try { d.req.destroy(); } catch (x) {} dlSend({ id, status: 'paused', got: d.got, size: d.size, file: d.file }); } });
+ipcMain.on('dl-remove', (e, { id, file }) => { const d = dls[id]; if (d) { d.status = 'removed'; try { d.req.destroy(); } catch (x) {} } delete dls[id]; setTimeout(() => { try { fs.unlinkSync(file); } catch (x) {} }, 300); });
+ipcMain.on('dl-folder', () => { fs.mkdirSync(DL_DIR, { recursive: true }); shell.openPath(DL_DIR); });
+ipcMain.handle('dl-exists', (e, file) => { try { return fs.statSync(file).size; } catch (x) { return 0; } });
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   port = await serve();

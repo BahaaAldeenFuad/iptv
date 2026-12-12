@@ -4,6 +4,12 @@ contextBridge.exposeInMainWorld('iptvDesktop', {
   stop: () => ipcRenderer.send('mpv-stop'),
   cmd: (c) => ipcRenderer.send('mpv-cmd', c),
   on: (cb) => { const f = (e, m) => cb(m); ipcRenderer.on('mpv', f); return () => ipcRenderer.removeListener('mpv', f); },
+  dlStart: (o) => ipcRenderer.send('dl-start', o),
+  dlPause: (id) => ipcRenderer.send('dl-pause', id),
+  dlRemove: (o) => ipcRenderer.send('dl-remove', o),
+  dlFolder: () => ipcRenderer.send('dl-folder'),
+  dlExists: (f) => ipcRenderer.invoke('dl-exists', f),
+  onDl: (cb) => ipcRenderer.on('dl', (e, m) => cb(m)),
 });
 // لطبقة أزرار المشغّل
 contextBridge.exposeInMainWorld('iptvPlayer', {
