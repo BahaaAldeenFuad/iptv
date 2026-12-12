@@ -3,11 +3,16 @@ name: Build IPA
 on:
   push:
     branches: [main]
-    paths-ignore: ['desktop/**', '.github/workflows/build-windows.yml']
+    paths-ignore: ['desktop/**', 'tv/**', '.github/workflows/build-windows.yml', '.github/workflows/build-tv.yml']
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# بناء جديد بيلغي القديم، عشان القديم ما يكتب فوق الجديد
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
 
 jobs:
   build:
