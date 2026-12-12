@@ -57,6 +57,9 @@ class LiveActivity : Activity() {
     private val epgCache = HashMap<Int, List<Epg>>()
     private val hm = SimpleDateFormat("HH:mm", Locale.US)
     private var numBuf = ""
+    private var previewCh: Live? = null
+    // معاينة: إذا وقفت على قناة بالقائمة شوي، بتشتغل وراها فوراً
+    private val previewR = Runnable { val c = previewCh; if (c != null && panel.visibility == View.VISIBLE && c.id != cur?.id) tune(c, quiet = true) }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -113,13 +116,14 @@ class LiveActivity : Activity() {
                 else toast("القناة مش شغّالة حالياً")
             }
         })
-        val last = Repo.liveById[Store.lastChannel] ?: Repo.live.firstOrNull()
+        val last = Repo.liveById[intent.getIntExtra("tune", -1)] ?: Repo.liveById[Store.lastChannel] ?: Repo.live.firstOrNull()
         if (last != null) { curCat = last.cat; refreshChannels(); tune(last) } else showPanel()
     }
 
     // ───── القوائم ─────
     private fun catItems(): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
+        out.add("__search" to "🔍 بحث عن قناة")
         out.add("__fav" to "⭐ المفضلة (${Store.favs().size})")
         out.add("__recent" to "🕘 آخر القنوات")
         out.add("__all" to "📺 كل القنوات")
@@ -136,7 +140,10 @@ class LiveActivity : Activity() {
         }, { v, (id, name), _ ->
             (v as TextView).text = name
             v.setTextColor(if (id == curCat) RED else Color.WHITE)
-            v.setOnClickListener { curCat = id; refreshChannels(); chList.post { focusChannel(0) } }
+            v.setOnClickListener {
+                if (id == "__search") { startActivity(Intent(this, SearchActivity::class.java).putExtra("scope", "live")); return@setOnClickListener }
+                curCat = id; refreshChannels(); focusChannel(0)
+            }
             v.setOnFocusChangeListener { vv, has ->
                 vv.background = if (has) round(0xFF2A2A33.toInt(), dpf(8f), dp(2), Color.WHITE) else round(Color.TRANSPARENT, dpf(8f))
             }
@@ -163,11 +170,11 @@ class LiveActivity : Activity() {
             val now = epgCache[ch.id]?.firstOrNull { it.end * 1000 > System.currentTimeMillis() }
             v.findViewById<TextView>(14).text = now?.title ?: (if (ch.archive) "⏪ أرشيف" else "")
             v.findViewById<TextView>(15).text = if (Store.favs().contains(ch.id)) "★" else ""
-            v.setOnClickListener { tune(ch); hidePanel() }
+            v.setOnClickListener { if (cur?.id != ch.id) tune(ch); hidePanel(); showInfo(ch) }
             v.setOnLongClickListener { val on = Store.toggleFav(ch.id); toast(if (on) "⭐ انضافت للمفضلة" else "انشالت من المفضلة"); chAdapter.notifyItemChanged(pos); catAdapter.set(catItems()); true }
             v.setOnFocusChangeListener { vv, has ->
                 vv.background = if (has) round(0xFF26262E.toInt(), dpf(8f), dp(2), Color.WHITE) else round(Color.TRANSPARENT, dpf(8f))
-                if (has) showEpgFor(ch)
+                if (has) { showEpgFor(ch); main.removeCallbacks(previewR); previewCh = ch; main.postDelayed(previewR, 700) }
             }
         })
         chList.adapter = chAdapter
@@ -176,7 +183,7 @@ class LiveActivity : Activity() {
     private fun refreshChannels() {
         val l = Repo.liveIn(curCat)
         chAdapter.set(l)
-        catAdapter.set(catItems())
+        catAdapter.items = catItems(); for (i in 0 until catList.childCount) { val c = catList.getChildAt(i) as TextView; val p = catList.getChildAdapterPosition(c); if (p >= 0) { c.text = catAdapter.items[p].second; c.setTextColor(if (catAdapter.items[p].first == curCat) RED else Color.WHITE) } }
         if (l.isNotEmpty()) zapList = l
         loadEpgFor(l.take(40))
     }
@@ -185,7 +192,7 @@ class LiveActivity : Activity() {
         if (chAdapter.itemCount == 0) return
         val idx = i.coerceIn(0, chAdapter.itemCount - 1)
         (chList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, dp(160))
-        chList.post { chList.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() }
+        chList.post { focusWhenReady(chList, idx) }
     }
 
     private fun showPanel() {
@@ -235,12 +242,12 @@ class LiveActivity : Activity() {
         val item = MediaItem.Builder().setUri(Uri.parse(url)).apply { if (!ts) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         player.setMediaItem(item); player.prepare(); player.playWhenReady = true
     }
-    private fun tune(ch: Live) {
+    private fun tune(ch: Live, quiet: Boolean = false) {
         if (cur?.id != ch.id) prev = cur
         cur = ch; triedTs = false; retries = 0
         Store.lastChannel = ch.id; Store.pushRecent(ch.id)
         start(ch, ts = false)
-        showInfo(ch)
+        if (!quiet) showInfo(ch)
         val i = chAdapter.items.indexOfFirst { it.id == ch.id }; if (i >= 0) chAdapter.notifyDataSetChanged()
     }
     private fun zap(dir: Int) {
@@ -296,7 +303,7 @@ class LiveActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (chList.hasFocus()) {
                     val idx = catAdapter.items.indexOfFirst { it.first == curCat }.coerceAtLeast(0)
                     (catList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, dp(160))
-                    catList.post { catList.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() }
+                    catList.post { focusWhenReady(catList, idx) }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (catList.hasFocus()) { focusChannel(0); return true }
@@ -321,6 +328,11 @@ class LiveActivity : Activity() {
             }
         }
         return super.dispatchKeyEvent(e)
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        Repo.liveById[i.getIntExtra("tune", -1)]?.let { curCat = it.cat; refreshChannels(); tune(it); hidePanel() }
     }
 
     override fun onStop() { super.onStop(); if (::player.isInitialized) player.pause() }

@@ -95,3 +95,13 @@ fun View.bindPoster(v: Vod, sub: String? = null) {
 }
 
 fun Activity.root(): FrameLayout = FrameLayout(this).apply { setBackgroundColor(BG); layoutParams = lp(MATCH, MATCH) }
+
+// تركيز موثوق على عنصر بقائمة بعد ما تنرسم (أول مرة ممكن يكون لسا مش موجود)
+fun focusWhenReady(rv: RecyclerView, pos: Int, tries: Int = 10) {
+    if (rv.adapter == null || rv.adapter!!.itemCount == 0) return
+    val p = pos.coerceIn(0, rv.adapter!!.itemCount - 1)
+    val vh = rv.findViewHolderForAdapterPosition(p)
+    if (vh != null) { vh.itemView.requestFocus(); return }
+    rv.scrollToPosition(p)
+    if (tries > 0) rv.postDelayed({ focusWhenReady(rv, p, tries - 1) }, 60)
+}

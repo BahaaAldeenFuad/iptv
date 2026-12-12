@@ -117,7 +117,6 @@ class HomeActivity : Activity() {
             "🎬  أفلام" to { startActivity(Intent(this, BrowseActivity::class.java).putExtra("kind", "movie")) },
             "📺  مسلسلات" to { startActivity(Intent(this, BrowseActivity::class.java).putExtra("kind", "series")) },
             "🔖  قائمتي" to { startActivity(Intent(this, BrowseActivity::class.java).putExtra("kind", "mylist")) },
-            "🔍  بحث" to { startActivity(Intent(this, SearchActivity::class.java)) },
             "⚙️  الإعدادات" to { startActivity(Intent(this, SettingsActivity::class.java)) },
         )
         var first: View? = null

@@ -40,7 +40,7 @@ class BrowseActivity : Activity() {
             "mylist" -> listOf("movie" to "🎬 أفلام", "series" to "📺 مسلسلات")
             else -> {
                 val base = listOf("__new" to "🔥 أحدث الإضافات", "__ar" to "🌙 عربي", "__foreign" to "🌍 أجنبي مترجم", "__indian" to "🇮🇳 هندي", "__anime" to "🍥 انمي", "__all" to "📂 الكل")
-                base + (if (kind == "movie") Repo.vodCats else Repo.serCats).map { it.id to Names.clean(it.name) }
+                listOf("__search" to "🔍  بحث") + base + (if (kind == "movie") Repo.vodCats else Repo.serCats).map { it.id to Names.clean(it.name) }
             }
         }
         val catRv = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); setPadding(dp(14), dp(24), dp(8), dp(24)); clipToPadding = false; setBackgroundColor(0xFF111116.toInt()) }
@@ -54,7 +54,7 @@ class BrowseActivity : Activity() {
             v.setOnClickListener { startActivity(Intent(this, DetailActivity::class.java).putExtra("kind", vod.kind).putExtra("id", vod.id)) }
         })
         gridRv.adapter = grid
-        var selected = cats.first().first
+        var selected = cats.first { it.first != "__search" }.first
         lateinit var catAd: SimpleAdapter<Pair<String, String>>
         catAd = SimpleAdapter(cats, {
             tv("", 16f, true, Color.WHITE, 1).apply {
@@ -66,17 +66,24 @@ class BrowseActivity : Activity() {
             // التصنيف بيتغيّر لما توقف عليه، متل TiviMate
             v.setOnFocusChangeListener { vv, has ->
                 vv.background = if (has) round(0xFF2A2A33.toInt(), dpf(8f), dp(2), Color.WHITE) else round(Color.TRANSPARENT, dpf(8f))
-                if (has && selected != id) { selected = id; show(id, name); catRv.post { catAd.notifyDataSetChanged() } }
+                if (has && id != "__search" && selected != id) {
+                    selected = id; show(id, name)
+                    // نلوّن المختار بدون إعادة رسم القائمة (عشان التركيز ما يضيع)
+                    for (i in 0 until catRv.childCount) { val c = catRv.getChildAt(i) as TextView; val p = catRv.getChildAdapterPosition(c); if (p >= 0) c.setTextColor(if (cats[p].first == selected) RED else Color.WHITE) }
+                }
             }
-            v.setOnClickListener { gridRv.post { gridRv.getChildAt(0)?.requestFocus() } }
+            v.setOnClickListener {
+                if (id == "__search") startActivity(Intent(this, SearchActivity::class.java).putExtra("scope", kind))
+                else gridRv.post { gridRv.getChildAt(0)?.requestFocus() }
+            }
         })
         catRv.adapter = catAd
         h.addView(catRv, llp(dp(270), MATCH))
         h.addView(right, llp(0, MATCH, 1f))
         r.addView(h)
         setContentView(r)
-        show(cats.first().first, cats.first().second)
-        catRv.post { catRv.getChildAt(0)?.requestFocus() }
+        cats.first { it.first != "__search" }.let { show(it.first, it.second) }
+        focusWhenReady(catRv, if (cats.first().first == "__search") 1 else 0)
     }
 
     override fun onResume() { super.onResume(); if (kind == "mylist" && ::grid.isInitialized) grid.notifyDataSetChanged() }
@@ -257,10 +264,11 @@ class SearchActivity : Activity() {
         super.onCreate(b)
         Repo.init(this)
         if (!Repo.loaded) { finish(); return }
+        val scope = intent.getStringExtra("scope") ?: "all"
         val r = root()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(40), dp(30), dp(40), 0) }
         val input = EditText(this).apply {
-            hint = "🔍  اكتب اسم فيلم، مسلسل أو قناة"; setTextColor(Color.WHITE); setHintTextColor(DIM); textSize = 20f; isSingleLine = true
+            hint = when (scope) { "movie" -> "🔍  ابحث بالأفلام"; "series" -> "🔍  ابحث بالمسلسلات"; "live" -> "🔍  ابحث عن قناة"; else -> "🔍  اكتب اسم فيلم، مسلسل أو قناة" }; setTextColor(Color.WHITE); setHintTextColor(DIM); textSize = 20f; isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT; imeOptions = EditorInfo.IME_ACTION_SEARCH
             background = round(0xFF22222A.toInt(), dpf(12f)); setPadding(dp(20), dp(16), dp(20), dp(16))
         }
@@ -278,7 +286,7 @@ class SearchActivity : Activity() {
                 v.findViewById<TextView>(4).text = h.live.title
                 v.findViewById<TextView>(2).text = h.live.title
                 v.findViewById<TextView>(3).text = "📺 قناة ${h.live.num}"
-                v.setOnClickListener { Store.lastChannel = h.live.id; startActivity(Intent(this, LiveActivity::class.java)) }
+                v.setOnClickListener { Store.lastChannel = h.live.id; startActivity(Intent(this, LiveActivity::class.java).putExtra("tune", h.live.id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); if (scope == "live") finish() }
             }
         })
         rv.adapter = ad
@@ -293,9 +301,9 @@ class SearchActivity : Activity() {
             Net.pool.execute {
                 val hit = { s: String -> val n = Names.norm(s); words.all { n.contains(it) } }
                 val rank = compareByDescending<Vod> { if (it.ar) 1 else 0 }.thenByDescending { it.added }
-                val mv = Repo.movies.filter { hit(it.raw) }.sortedWith(rank).take(120)
-                val sr = Repo.series.filter { hit(it.raw) }.sortedWith(rank).take(120)
-                val lv = Repo.live.filter { hit(it.raw) }.take(60)
+                val mv = if (scope == "all" || scope == "movie" || scope == "mylist") Repo.movies.filter { hit(it.raw) }.sortedWith(rank).take(150) else emptyList()
+                val sr = if (scope == "all" || scope == "series" || scope == "mylist") Repo.series.filter { hit(it.raw) }.sortedWith(rank).take(150) else emptyList()
+                val lv = if (scope == "all" || scope == "live") Repo.live.filter { hit(it.raw) }.take(150) else emptyList()
                 val all = mv.map { Hit(it, null) } + sr.map { Hit(it, null) } + lv.map { Hit(null, it) }
                 ui { if (input.text.toString() == q0) { ad.set(all); count.text = "أفلام ${mv.size} · مسلسلات ${sr.size} · قنوات ${lv.size}" } }
             }
