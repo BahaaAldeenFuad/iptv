@@ -225,3 +225,24 @@ input, select { font-family: inherit; }
 .rpg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; direction: ltr; }
 .rpg button { height: 42px; border-radius: 8px; font-weight: 900; font-size: 15px; }
 .rpg button.on { outline: 3px solid #fff; }
+
+.card .crm { position: absolute; top: 6px; left: 6px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.8); color: #fff; font-size: 14px; border: 1px solid rgba(255,255,255,.5); opacity: 0; transition: opacity .2s; z-index: 3; }
+.card:hover .crm { opacity: 1; } .card .crm:hover { background: var(--red); }
+
+/* ───── المباريات ───── */
+.mgroups { padding: 0 4% 60px; display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 16px; align-items: start; }
+.mgroup { background: #1b1b1b; border-radius: 12px; overflow: hidden; }
+.mlg { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #232323; }
+.mlg img { width: 28px; height: 28px; object-fit: contain; }
+.mlg b { flex: 1; } .mnet { color: #aaa; font-size: 13px; }
+.mrow { display: grid; grid-template-columns: 1fr 110px 1fr; align-items: center; padding: 12px 16px; border-top: 1px solid #262626; cursor: pointer; }
+.mrow:hover { background: #262626; }
+.mrow.mlv { box-shadow: inset 3px 0 0 #e50914; }
+.mt { display: flex; align-items: center; gap: 10px; } .mt.a { flex-direction: row-reverse; text-align: left; }
+.mt img, .mt .nol { width: 34px; height: 34px; object-fit: contain; flex: 0 0 auto; }
+.mt b { display: block; font-size: 15px; } .mt small { color: #888; font-size: 11px; display: block; }
+.msc { text-align: center; display: flex; flex-direction: column; } .msc b { font-size: 20px; font-weight: 900; } .msc small { font-size: 11px; font-weight: 800; margin-top: 2px; }
+.mdet { padding: 6px 16px 16px; background: #202020; color: #ccc; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.mchs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.mch { display: flex; align-items: center; gap: 8px; background: #2d2d2d; color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 700; }
+.mch:hover { background: #e50914; } .mch img { height: 22px; max-width: 40px; object-fit: contain; }

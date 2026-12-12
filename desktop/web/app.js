@@ -18,7 +18,9 @@ const S = {
 };
 const acc = () => S.accounts.find((a) => a.id === S.accId);
 const P = (k, d) => store.get(k + '_' + S.pid, d);
-const setP = (k, v) => store.set(k + '_' + S.pid, v);
+let syncApplying = false;
+const SYNC_KEYS = ['list', 'prog', 'myrate', 'eprate', 'tops', 'liveFav'];
+const setP = (k, v) => { store.set(k + '_' + S.pid, v); if (!syncApplying && SYNC_KEYS.includes(k) && typeof syncSoon === 'function') syncSoon(); };
 const toast = (t) => { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2200); };
 
 // ───── قائمتي / المتابعة ─────
@@ -64,7 +66,7 @@ function stopPlay() { D && D.stop(); playing = null; }
 
 function playMovie(x, fromStart) {
   const key = 'movie' + x.id; const p = progs()[key];
-  play({ url: localFile('m' + x.id) || vodUrl(acc(), x.id, x.container_extension), title: x.title, subtitle: x.year || '', kind: 'movie', key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id } });
+  play({ url: localFile('m' + x.id) || vodUrl(acc(), x.id, x.container_extension), title: x.title, subtitle: x.year || '', kind: 'movie', key, start: !fromStart && p && !p.done ? p.pos : 0, meta: { kind: 'movie', id: x.id, ext: x.container_extension || '' } });
 }
 function playEpisode(series, eps, idx, fromStart) {
   const ep = eps[idx]; if (!ep) return;
@@ -76,7 +78,7 @@ function playEpisode(series, eps, idx, fromStart) {
   play({
     url: localFile('e' + ep.id) || epUrl(acc(), ep.id, ep.container_extension), title: series.title, subtitle: `${label(ep)}${ep.title ? ' — ' + ep.title : ''}`, kind: 'ep', key,
     start: !fromStart && p && !p.done ? p.pos : 0,
-    meta: { kind: 'ep', series: series.id, season: ep.season, ep: ep.episode_num, idx },
+    meta: { kind: 'ep', series: series.id, season: ep.season, ep: ep.episode_num, idx, ext: ep.container_extension || '', img: (ep.info && ep.info.movie_image) || '' },
     episodes: list, idx, next: nx ? { label: `${label(nx)}${nx.title ? ' — ' + nx.title : ''}` } : null,
     onEnd: () => { if (nx) playEpisode(series, eps, idx + 1, true); else { D.stop(); playing = null; refreshPage(); } },
     onNext: () => nx && playEpisode(series, eps, idx + 1, true),
@@ -142,6 +144,7 @@ function toggleTop(x) {
 
 // ═════════ تقييماتي ═════════
 const myRates = () => P('myrate', {});
+const rateOf = (k) => { const v = myRates()[k]; return v == null ? null : typeof v === 'number' ? v : v.v; };
 const epRates = () => P('eprate', {});
 const EP_SCALE = [[9.5, '#1da1f2', '#fff', 'تحفة'], [9, '#1b6b3a', '#fff', 'رهيب'], [8, '#2ebd59', '#000', 'ممتاز'], [7, '#f5c518', '#000', 'جيد'], [6, '#f39c12', '#000', 'متوسط'], [5, '#e74c3c', '#fff', 'سيء'], [0, '#5b2c6f', '#fff', 'زبالة']];
 const epColor = (v) => { const r = EP_SCALE.find(([m]) => v >= m) || EP_SCALE[EP_SCALE.length - 1]; return r; };
@@ -222,6 +225,7 @@ async function boot() {
     }
     S.d = prepare(...raw);
     go(S.page || 'home');
+    if (typeof syncNow === 'function') syncNow(true);
   } catch (e) {
     app.innerHTML = `<div class="loading">تعذّر تحميل البيانات<button class="btn red" onclick="boot()">إعادة المحاولة</button></div>`;
   }
@@ -235,7 +239,7 @@ async function refreshData() { await idbSet('data_' + acc().id, null); store.set
 // ═════════ الشريط العلوي ═════════
 function navHtml() {
   const p = S.profiles.find((x) => x.id === S.pid) || S.profiles[0];
-  const L = [['home', 'الرئيسية'], ['series', 'مسلسلات'], ['movie', 'أفلام'], ['live', 'مباشر'], ['new', 'جديد ورائج'], ['mylist', 'قائمتي']];
+  const L = [['home', 'الرئيسية'], ['series', 'مسلسلات'], ['movie', 'أفلام'], ['live', 'مباشر'], ['matches', '⚽ المباريات'], ['new', 'جديد ورائج'], ['mylist', 'قائمتي']];
   return `<div class="nav ${S.page !== 'home' ? 'solid' : ''}" id="nav">
     <div class="logo">IPTV</div>
     ${L.map(([k, l]) => `<a class="${S.page === k ? 'on' : ''}" onclick="go('${k}')">${l}</a>`).join('')}
@@ -275,7 +279,7 @@ function cardHtml(x, extra = {}) {
   const tag = extra.tag ? `<div class="tag">${extra.tag}</div>` : '';
   const img = x.img ? `<img loading="lazy" src="${esc(x.img)}" onerror="this.remove()">` : '';
   return `<div class="card" data-k="${x.kind}" data-id="${x.id}" title="${esc(x.raw)}"><div class="noimg">${esc(x.title)}</div>${img}${rt}${tag}
-    ${extra.name ? `<div class="nm">${esc(extra.name)}</div>` : ''}${p ? `<div class="prog"><i style="width:${Math.min(100, p * 100)}%"></i></div>` : ''}</div>`;
+    ${extra.name ? `<div class="nm">${esc(extra.name)}</div>` : ''}${extra.rm ? `<button class="crm" title="شيل من متابعة المشاهدة" data-rm-k="${x.kind}" data-rm-id="${x.id}">✕</button>` : ''}${p ? `<div class="prog"><i style="width:${Math.min(100, p * 100)}%"></i></div>` : ''}</div>`;
 }
 function rowHtml(title, items, opts = {}) {
   if (!items.length) return '';
@@ -287,7 +291,15 @@ function rowHtml(title, items, opts = {}) {
     <div class="slider"><button class="arrow r" onclick="slide('${id}',1)">‹</button><div class="track" id="${id}">${inner}</div><button class="arrow l" onclick="slide('${id}',-1)">›</button></div></div>`;
 }
 function slide(id, dir) { const t = document.getElementById(id); t.scrollBy({ left: -dir * t.clientWidth * 0.85, behavior: 'smooth' }); }
+function removeContinue(kind, id) {
+  const p = progs();
+  Object.keys(p).forEach((k) => { const v = p[k]; if ((kind === 'movie' && v.kind === 'movie' && v.id === id) || (kind === 'series' && v.kind === 'ep' && String(v.series) === String(id))) delete p[k]; });
+  setP('prog', p);
+  if (kind === 'series') { const sp = P('sprog', {}); delete sp[id]; setP('sprog', sp); }
+  toast('انشال من متابعة المشاهدة'); refreshPage();
+}
 function bindCards(root = app) {
+  root.querySelectorAll('[data-rm-id]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); removeContinue(b.dataset.rmK, b.dataset.rmId); });
   root.querySelectorAll('.card[data-id]').forEach((el) => el.onclick = () => {
     const x = findItem(el.dataset.k, el.dataset.id); if (!x) return;
     if (x.kind === 'live') playLive(x); else openDetail(x);
@@ -330,7 +342,7 @@ async function renderHome() {
       </div>
     </div>
     <div class="rows">
-      ${rowHtml('متابعة المشاهدة', cont.map((c) => c.x), { extra: (x) => { const c = cont.find((z) => z.x === x); return { prog: c.prog, name: c.name }; } })}
+      ${rowHtml('متابعة المشاهدة', cont.map((c) => c.x), { extra: (x) => { const c = cont.find((z) => z.x === x); return { prog: c.prog, name: c.name, rm: true }; } })}
       ${rowHtml('قائمتي', ml, { all: "go('mylist')" })}
       ${rowHtml('أفضل 10 أفلام هالفترة', top10m, { top10: true })}
       ${rowHtml('أفلام جديدة', newMov, { all: "go('movie')", extra: () => ({ tag: 'جديد' }) })}
@@ -592,7 +604,7 @@ async function openDetail(x) {
           ${!isS && p && p.pos > 30 ? '<button class="circle" id="dr" title="من البداية">↺</button>' : ''}
           <button class="circle ${inList(x) ? 'on' : ''}" id="dl" title="قائمتي">${inList(x) ? '✓' : '＋'}</button>
           <button class="circle ${inTop(x) ? 'on' : ''}" id="dtop" title="التوب">🏆</button>
-          <button class="circle ${myRates()[x.kind + x.id] != null ? 'on' : ''}" id="drate" title="تقييمي" style="width:auto;padding:0 12px;border-radius:21px">${myRates()[x.kind + x.id] != null ? '⭐ ' + myRates()[x.kind + x.id].toFixed(1) : '⭐ قيّم'}</button>
+          <button class="circle ${rateOf(x.kind + x.id) != null ? 'on' : ''}" id="drate" title="تقييمي" style="width:auto;padding:0 12px;border-radius:21px">${rateOf(x.kind + x.id) != null ? '⭐ ' + rateOf(x.kind + x.id).toFixed(1) : '⭐ قيّم'}</button>
           ${!isS ? `<button class="circle" id="ddl" data-dlb="m${x.id}" title="تحميل">${dlIcon(dlGet('m' + x.id))}</button>` : ''}</div></div></div>
       <div class="body"><div>
         <div class="meta2"><span class="match">${rating ? '★ ' + (+rating).toFixed(1) : ''}</span><span id="imdb"></span><span>${x.year}</span>${runtime ? `<span>${fmtTime(runtime * 60)}</span>` : ''}<span class="badge">${x.region === 'ar' ? 'عربي' : x.ar ? 'مترجم' : 'أجنبي'}</span>${isS ? `<span>${seasons.length} مواسم</span>` : ''}</div>
@@ -609,7 +621,7 @@ async function openDetail(x) {
     </div>`;
     $('#dl').onclick = () => { toggleList(x); paint(info, t, eps); };
     $('#dtop').onclick = () => { toggleTop(x); paint(info, t, eps); };
-    $('#drate').onclick = () => ratePicker('تقييمي لـ ' + x.title, myRates()[x.kind + x.id], (v) => { const r = myRates(); if (v == null) delete r[x.kind + x.id]; else r[x.kind + x.id] = v; setP('myrate', r); paint(info, t, eps); });
+    $('#drate').onclick = () => ratePicker('تقييمي لـ ' + x.title, rateOf(x.kind + x.id), (v) => { const r = myRates(); if (v == null) delete r[x.kind + x.id]; else r[x.kind + x.id] = { v, at: Date.now() }; setP('myrate', r); paint(info, t, eps); });
     const ddl = $('#ddl'); if (ddl) ddl.onclick = () => dlToggle({ id: 'm' + x.id, kind: 'movie', title: x.title, sub: x.year, img: x.img, url: vodUrl(acc(), x.id, x.container_extension), fname: x.title + (x.year ? ' (' + x.year + ')' : ''), ref: x.id });
     const counts = eps ? Object.fromEntries(seasons.map((z) => [z, eps[z].length])) : {};
     modal.querySelectorAll('[data-er]').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); const e = flat[+b.dataset.er]; const k = e.season + '_' + e.episode_num;
@@ -687,9 +699,23 @@ function openSettings() {
     <div style="color:#aaa">الحساب: <b style="color:#fff" class="ltr">${esc(a.username)}</b> — <span class="ltr">${esc(a.server)}</span>${a.exp ? ` · ينتهي ${new Date(a.exp * 1000).toLocaleDateString('en-GB')}` : ''}</div>
     <label>TMDB API Key</label><input id="tk" value="${esc(S.tmdbKey)}">
     <label>OMDb API Key (تقييمات IMDb)</label><input id="ok" value="${esc(S.omdbKey)}">
-    <div class="btns"><button class="btn red" id="sv">حفظ</button><button class="btn more" onclick="closeModal()">إغلاق</button>
+    <h3 style="margin-top:26px">☁️ المزامنة مع الآيفون</h3>
+    ${store.get('syncCode', null) ? `<div style="color:#aaa;margin-top:8px">كود المزامنة (حطّه بالآيفون):</div>
+      <div style="display:flex;gap:8px;margin-top:6px"><input id="scode" readonly value="${esc(store.get('syncCode'))}" style="font-family:monospace;letter-spacing:1px"><button class="btn more" id="scopy" style="font-size:14px">نسخ</button></div>
+      <div style="color:#777;font-size:13px;margin-top:6px">آخر مزامنة: ${store.get('syncAt', 0) ? new Date(store.get('syncAt')).toLocaleString('en-GB') : '—'}</div>
+      <div class="btns"><button class="btn red" id="snow" style="font-size:15px">مزامنة الآن</button><button class="btn more" id="soff" style="font-size:15px">إيقاف المزامنة</button></div>`
+    : `<div style="color:#aaa;margin-top:8px">بتزامن قائمتي، والتوب، والتقييمات، ووين وقفت، والمفضلة بين الكمبيوتر والآيفون. البروفايلات بتنربط بالاسم.</div>
+      <div class="btns"><button class="btn red" id="snew" style="font-size:15px">إنشاء كود جديد</button></div>
+      <label>أو عندك كود من الآيفون؟</label><div style="display:flex;gap:8px"><input id="sin" placeholder="الصق الكود هون"><button class="btn more" id="slink" style="font-size:14px">ربط</button></div>`}
+    <div class="btns" style="margin-top:28px"><button class="btn red" id="sv">حفظ</button><button class="btn more" onclick="closeModal()">إغلاق</button>
       <button class="btn more" id="rm" style="margin-right:auto">حذف هالسيرفر</button></div></div>`;
   $('#sv').onclick = () => { S.tmdbKey = $('#tk').value.trim(); S.omdbKey = $('#ok').value.trim(); store.set('tmdbKey', S.tmdbKey); store.set('omdbKey', S.omdbKey); toast('تم الحفظ'); closeModal(); };
+  const on = (id, f) => { const el = $('#' + id); if (el) el.onclick = f; };
+  on('snew', () => { store.set('syncCode', newSyncCode()); syncNow(); openSettings(); });
+  on('slink', () => { const c = $('#sin').value.trim().toUpperCase().replace(/\s+/g, ''); if (c.length < 24) return toast('الكود قصير، تأكد منه'); store.set('syncCode', c); S.profiles.forEach((pp) => store.set('syncLast_' + pp.id, {})); syncNow(); openSettings(); });
+  on('scopy', () => { navigator.clipboard.writeText(store.get('syncCode')); toast('انسخ الكود ✓'); });
+  on('snow', () => syncNow());
+  on('soff', () => { if (confirm('توقف المزامنة على هالجهاز؟ بياناتك بتضل هون.')) { store.set('syncCode', null); openSettings(); } });
   $('#rm').onclick = () => { if (!confirm('أكيد بدك تحذف هالسيرفر؟')) return; S.accounts = S.accounts.filter((z) => z.id !== a.id); store.set('accounts', S.accounts); S.accId = (S.accounts[0] || {}).id || null; store.set('accId', S.accId); closeModal(); start(); };
 }
 
@@ -702,7 +728,7 @@ function go(page) {
 function refreshPage() {
   if (!S.d) return;
   const y = scrollY;
-  ({ home: renderHome, movie: () => renderCatalog('movie'), series: () => renderCatalog('series'), live: renderLive, new: renderNew, mylist: renderMyList, search: renderSearch })[S.page]();
+  ({ home: renderHome, movie: () => renderCatalog('movie'), series: () => renderCatalog('series'), live: renderLive, matches: renderMatches, new: renderNew, mylist: renderMyList, search: renderSearch })[S.page]();
   if (S.page !== 'search') scrollTo(0, y);
 }
 document.addEventListener('keydown', (e) => {
