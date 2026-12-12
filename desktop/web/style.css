@@ -246,3 +246,8 @@ input, select { font-family: inherit; }
 .mchs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .mch { display: flex; align-items: center; gap: 8px; background: #2d2d2d; color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 700; }
 .mch:hover { background: #e50914; } .mch img { height: 22px; max-width: 40px; object-fit: contain; }
+
+.rpv { display: flex; align-items: center; justify-content: center; gap: 12px; direction: ltr; }
+.rpv button { width: 48px; height: 48px; border-radius: 50%; background: #333; color: #fff; font-size: 24px; }
+.rpv input { width: 130px; height: 74px; border: 0; border-radius: 14px; text-align: center; font-size: 38px; font-weight: 900; outline: none; }
+.rpv input::-webkit-inner-spin-button { display: none; }

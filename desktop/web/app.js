@@ -150,11 +150,29 @@ const EP_SCALE = [[9.5, '#1da1f2', '#fff', 'تحفة'], [9, '#1b6b3a', '#fff', '
 const epColor = (v) => { const r = EP_SCALE.find(([m]) => v >= m) || EP_SCALE[EP_SCALE.length - 1]; return r; };
 function ratePicker(title, cur, onPick) {
   const box = document.createElement('div'); box.className = 'rp';
-  const vals = []; for (let v = 10; v >= 1; v -= 0.5) vals.push(v);
-  box.innerHTML = `<div class="rpb"><div style="color:#aaa;margin-bottom:10px">${esc(title)}</div><div class="rpg">${vals.map((v) => { const c = epColor(v); return `<button data-v="${v}" style="background:${c[1]};color:${c[2]}" class="${cur === v ? 'on' : ''}">${v.toFixed(1)}</button>`; }).join('')}</div>
-    <div style="display:flex;gap:8px;margin-top:14px">${cur != null ? '<button class="btn more" data-v="del" style="flex:1;justify-content:center">حذف التقييم</button>' : ''}<button class="btn more" data-v="x" style="flex:1;justify-content:center">إلغاء</button></div></div>`;
+  let v = cur != null ? cur : 8;
+  box.innerHTML = `<div class="rpb"><div style="color:#aaa;margin-bottom:12px">${esc(title)}</div>
+    <div class="rpv"><button data-d="-0.1">−</button><input id="rpin" type="number" min="1" max="10" step="0.1"><button data-d="0.1">+</button></div>
+    <div id="rplbl" style="font-weight:800;margin:6px 0 10px"></div>
+    <input id="rpsl" type="range" min="1" max="10" step="0.1" style="width:100%;direction:ltr">
+    <div class="rpg" style="margin-top:12px">${[6, 7, 7.5, 8, 8.5, 9, 9.3, 9.5, 9.8, 10].map((q) => { const c = epColor(q); return `<button data-q="${q}" style="background:${c[1]};color:${c[2]}">${q.toFixed(1)}</button>`; }).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:14px">${cur != null ? '<button class="btn more" data-a="del" style="flex:1;justify-content:center">حذف</button>' : ''}<button class="btn more" data-a="x" style="flex:1;justify-content:center">إلغاء</button><button class="btn red" data-a="ok" style="flex:1;justify-content:center">حفظ</button></div></div>`;
   document.body.appendChild(box);
-  box.onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (e.target === box || v === 'x') return box.remove(); if (!v) return; box.remove(); onPick(v === 'del' ? null : +v); };
+  const inp = box.querySelector('#rpin'), sl = box.querySelector('#rpsl'), lbl = box.querySelector('#rplbl');
+  const set = (x) => { v = Math.max(1, Math.min(10, Math.round(x * 10) / 10)); inp.value = v.toFixed(1); sl.value = v; const c = epColor(v); inp.style.background = c[1]; inp.style.color = c[2]; lbl.textContent = c[3]; lbl.style.color = c[1]; };
+  set(v);
+  inp.oninput = () => { const x = parseFloat(inp.value); if (!isNaN(x)) { const c = epColor(Math.max(1, Math.min(10, x))); inp.style.background = c[1]; inp.style.color = c[2]; lbl.textContent = c[3]; lbl.style.color = c[1]; sl.value = x; v = Math.max(1, Math.min(10, Math.round(x * 10) / 10)); } };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') { box.remove(); onPick(v); } };
+  sl.oninput = () => set(+sl.value);
+  setTimeout(() => { inp.focus(); inp.select(); });
+  box.onclick = (e) => {
+    const t = e.target; if (t === box) return box.remove();
+    if (t.dataset.d) return set(v + +t.dataset.d);
+    if (t.dataset.q) return set(+t.dataset.q);
+    if (t.dataset.a === 'x') return box.remove();
+    if (t.dataset.a === 'del') { box.remove(); return onPick(null); }
+    if (t.dataset.a === 'ok') { box.remove(); onPick(v); }
+  };
 }
 function setEpRate(series, ep, v, counts) {
   const r = epRates(); const o = r[series.id] || { eps: {} };
